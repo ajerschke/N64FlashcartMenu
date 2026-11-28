@@ -72,10 +72,10 @@ static const ui_theme_t themes[UI_THEME_COUNT] = {
         .scrollbar_bg = W(0x18),
         .scrollbar_inactive = W(0x18),
         .scrollbar_position = W(0xB0),
-        .dialog_bg = RGBA32(0x16, 0x14, 0x24, 0xE0),
+        .dialog_bg = RGBA32(0x1C, 0x18, 0x2C, 0xFF),
         .boxart_loading = K(0x60),
-        .highlight = W(0x34),
-        .highlight_edge = W(0x90),
+        .highlight = W(0x50),
+        .highlight_edge = W(0xC0),
         .focus = W(0xC0),
         .tab_inactive_border = W(0x40),
         .tab_active_border = W(0xA0),
@@ -120,6 +120,7 @@ static const ui_theme_t themes[UI_THEME_COUNT] = {
             RGBA32(0x9A, 0x62, 0x00, 0xFF), RGBA32(0xB8, 0x50, 0x00, 0xFF), RGBA32(0xC0, 0x24, 0x24, 0xFF),
             RGBA32(0x74, 0x77, 0x80, 0xFF),
         },
+        .text_outline = RGBA32(0xFF, 0xFF, 0xFF, 0xFF),
     },
     [UI_THEME_CONSOLE_DARK] = {
         .id = UI_THEME_CONSOLE_DARK,
@@ -187,7 +188,7 @@ void ui_theme_set(ui_theme_id_t id) {
         id = UI_THEME_CLASSIC;
     }
     current = &themes[id];
-    fonts_apply_theme(current->text);
+    fonts_apply_theme(current->text, current->text_outline);
 }
 
 void ui_theme_tick(void) {

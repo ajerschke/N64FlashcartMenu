@@ -52,31 +52,52 @@ static void rect_raw (int x0, int y0, int x1, int y1) {
     }
 }
 
+static inline color_t color_lerp (color_t a, color_t b, float t) {
+    return RGBA32(
+        (uint8_t) (a.r + (b.r - a.r) * t),
+        (uint8_t) (a.g + (b.g - a.g) * t),
+        (uint8_t) (a.b + (b.b - a.b) * t),
+        (uint8_t) (a.a + (b.a - a.a) * t)
+    );
+}
+
 void ui_components_rounded_box_draw_gradient (int x0, int y0, int x1, int y1, int r, color_t top, color_t bottom, int split_y) {
+    // Vertical gradient from top (at y0) to bottom (at split_y and below), drawn in thin strips.
     r = clamp_radius(x0, y0, x1, y1, r);
+    bool flat = color_to_packed32(top) == color_to_packed32(bottom);
+    int span = split_y - y0;
+    if (span < 1) span = 1;
     blend_mode_begin();
-    color_t last = top;
+    uint32_t last = color_to_packed32(top);
     rdpq_set_prim_color(top);
-    for (int i = 0; i < r; i++) {
-        int dx = corner_inset(r, i);
-        int yt = y0 + i;
-        color_t c = (yt < split_y) ? top : bottom;
-        if (color_to_packed32(c) != color_to_packed32(last)) { rdpq_set_prim_color(c); last = c; }
-        rect_raw(x0 + dx, yt, x1 - dx, yt + 1);
-    }
-    int ym0 = y0 + r;
-    int ym1 = y1 - r;
-    int ys = split_y < ym0 ? ym0 : (split_y > ym1 ? ym1 : split_y);
-    if (color_to_packed32(top) != color_to_packed32(last)) { rdpq_set_prim_color(top); last = top; }
-    rect_raw(x0, ym0, x1, ys);
-    if (color_to_packed32(bottom) != color_to_packed32(last)) { rdpq_set_prim_color(bottom); last = bottom; }
-    rect_raw(x0, ys, x1, ym1);
-    for (int i = 0; i < r; i++) {
-        int dx = corner_inset(r, i);
-        int yb = y1 - 1 - i;
-        color_t c = (yb < split_y) ? top : bottom;
-        if (color_to_packed32(c) != color_to_packed32(last)) { rdpq_set_prim_color(c); last = c; }
-        rect_raw(x0 + dx, yb, x1 - dx, yb + 1);
+    const int strip = 3;
+    for (int y = y0; y < y1; ) {
+        int h;
+        int dx = 0;
+        if (y < y0 + r) {
+            dx = corner_inset(r, y - y0);
+            h = 1;
+        } else if (y >= y1 - r) {
+            dx = corner_inset(r, y1 - 1 - y);
+            h = 1;
+        } else if (flat) {
+            h = (y1 - r) - y;
+        } else {
+            h = strip;
+            if (y + h > y1 - r) h = (y1 - r) - y;
+        }
+        if (!flat) {
+            float t = (float) (y - y0) / (float) span;
+            if (t > 1.0f) t = 1.0f;
+            color_t c = color_lerp(top, bottom, t);
+            uint32_t packed = color_to_packed32(c);
+            if (packed != last) {
+                rdpq_set_prim_color(c);
+                last = packed;
+            }
+        }
+        rect_raw(x0 + dx, y, x1 - dx, y + h);
+        y += h;
     }
     blend_mode_end();
 }
@@ -114,7 +135,7 @@ void ui_components_rounded_outline_draw (int x0, int y0, int x1, int y1, int r, 
 void ui_components_panel_draw (int x0, int y0, int x1, int y1) {
     const ui_theme_t *th = ui_theme();
     int r = th->radius;
-    ui_components_rounded_box_draw_gradient(x0, y0, x1, y1, r, th->panel_top, th->panel_bottom, y0 + (y1 - y0) / 3);
+    ui_components_rounded_box_draw_gradient(x0, y0, x1, y1, r, th->panel_top, th->panel_bottom, y1);
     ui_components_rounded_outline_draw(x0, y0, x1, y1, r, 1, th->panel_edge);
     if (th->gradient_background) {
         ui_components_box_draw(x0 + r, y0 + 1, x1 - r, y0 + 2, th->panel_shine);

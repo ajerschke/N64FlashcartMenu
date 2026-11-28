@@ -61,6 +61,8 @@ typedef struct {
 
     /** Font style colors, indexed by menu_font_style_t. */
     color_t text[7];
+    /** Font outline color (zero keeps the default dark outline). */
+    color_t text_outline;
 } ui_theme_t;
 
 /** @brief Get the active theme. */

@@ -48,6 +48,6 @@ void fonts_init(char *custom_font_path);
 /**
  * @brief Re-apply the font style colors (one color per menu_font_style_t).
  */
-void fonts_apply_theme(const color_t *colors);
+void fonts_apply_theme(const color_t *colors, color_t outline);
 
 #endif /* FONTS_H__ */
