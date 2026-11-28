@@ -904,15 +904,13 @@ static void process (menu_t *menu) {
 
 static void draw_console_details (menu_t *menu) {
     const ui_theme_t *th = ui_theme();
-    char name[128];
-    snprintf(name, sizeof(name), "%s", rom_filename ? rom_filename : "");
-    char *dot = strrchr(name, '.');
-    if (dot && dot != name) {
-        *dot = '\0';
-    }
+    char name[128], region[16];
+    browser_carousel_clean_name(rom_filename ? rom_filename : "", false, name, sizeof(name), region, sizeof(region));
 
+    char header[48];
+    snprintf(header, sizeof(header), region[0] ? "N64 game  |  %s" : "N64 game", region);
     rdpq_text_print(&(rdpq_textparms_t) { .style_id = STL_GRAY, .width = 300, .height = 20, .wrap = WRAP_NONE },
-        FNT_DEFAULT, 40, 30, "N64 game");
+        FNT_DEFAULT, 40, 30, header);
 
     // Large cover on the left.
     surface_t *img = (boxart && !boxart->loading) ? boxart->image : NULL;

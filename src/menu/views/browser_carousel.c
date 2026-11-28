@@ -359,14 +359,70 @@ static color_t darken (color_t c, float k) {
     return RGBA32((uint8_t) (c.r * k), (uint8_t) (c.g * k), (uint8_t) (c.b * k), c.a);
 }
 
-static void display_name (const entry_t *entry, char *out, size_t size) {
-    snprintf(out, size, "%s", entry->name);
-    if (entry->type != ENTRY_TYPE_DIR) {
-        char *dot = strrchr(out, '.');
-        if (dot && dot != out) {
+void browser_carousel_clean_name (const char *raw, bool keep_extension, char *out, size_t size, char *region, size_t region_size) {
+    // "Donkey Kong 64 (Europe) (En,Fr,De,Es) [!].z64" -> "Donkey Kong 64", region "EUR".
+    static const struct { const char *tag; const char *code; } regions[] = {
+        { "Europe", "EUR" }, { "USA", "USA" }, { "Japan", "JPN" }, { "World", "World" },
+        { "Germany", "GER" }, { "France", "FRA" }, { "Spain", "SPA" }, { "Italy", "ITA" },
+        { "Australia", "AUS" }, { "Brazil", "BRA" }, { "Korea", "KOR" }, { "China", "CHN" },
+        { "Netherlands", "NED" }, { "Sweden", "SWE" }, { "Canada", "CAN" },
+    };
+    char tmp[256];
+    snprintf(tmp, sizeof(tmp), "%s", raw);
+    if (!keep_extension) {
+        char *dot = strrchr(tmp, '.');
+        if (dot && dot != tmp) {
             *dot = '\0';
         }
     }
+    if (region && region_size) {
+        region[0] = '\0';
+    }
+
+    size_t o = 0;
+    int depth = 0;
+    const char *group_start = NULL;
+    for (const char *c = tmp; *c; c++) {
+        if (*c == '(' || *c == '[') {
+            if (depth == 0) {
+                group_start = c + 1;
+            }
+            depth++;
+            continue;
+        }
+        if ((*c == ')' || *c == ']') && depth > 0) {
+            depth--;
+            if (depth == 0 && group_start && region && region_size && region[0] == '\0') {
+                size_t len = (size_t) (c - group_start);
+                for (size_t r = 0; r < sizeof(regions) / sizeof(regions[0]); r++) {
+                    size_t tl = strlen(regions[r].tag);
+                    // match "Europe", "USA, Europe", ... (first listed region wins)
+                    if (len >= tl && strncmp(group_start, regions[r].tag, tl) == 0) {
+                        snprintf(region, region_size, "%s", regions[r].code);
+                        break;
+                    }
+                }
+            }
+            continue;
+        }
+        if (depth == 0 && o + 1 < size) {
+            out[o++] = *c;
+        }
+    }
+    out[o] = '\0';
+
+    // Trim trailing spaces, underscores and dashes left behind by removed tags.
+    while (o > 0 && (out[o - 1] == ' ' || out[o - 1] == '_' || out[o - 1] == '-')) {
+        out[--o] = '\0';
+    }
+    if (o == 0) {
+        // Name consisted only of tags; fall back to the raw name.
+        snprintf(out, size, "%s", tmp);
+    }
+}
+
+static void display_name (const entry_t *entry, char *out, size_t size) {
+    browser_carousel_clean_name(entry->name, entry->type == ENTRY_TYPE_DIR, out, size, NULL, 0);
 }
 
 static void mask_corners (int x0, int y0, int x1, int y1, int r, color_t bg) {
@@ -722,10 +778,18 @@ void browser_carousel_draw (menu_t *menu) {
         if (entry->type == ENTRY_TYPE_DIR) {
             snprintf(info, sizeof(info), "Folder");
         } else if (entry->type == ENTRY_TYPE_ROM && t && t->is_rom) {
+            char clean[160], region[16];
+            browser_carousel_clean_name(entry->name, false, clean, sizeof(clean), region, sizeof(region));
+            char size_text[24];
             if (entry->size >= 1024 * 1024) {
-                snprintf(info, sizeof(info), "N64 game  |  %.4s  |  %lld MB", t->code, (long long) (entry->size / (1024 * 1024)));
+                snprintf(size_text, sizeof(size_text), "%lld MB", (long long) (entry->size / (1024 * 1024)));
             } else {
-                snprintf(info, sizeof(info), "N64 game  |  %.4s  |  %lld kB", t->code, (long long) (entry->size / 1024));
+                snprintf(size_text, sizeof(size_text), "%lld kB", (long long) (entry->size / 1024));
+            }
+            if (region[0]) {
+                snprintf(info, sizeof(info), "N64 game  |  %s  |  %.4s  |  %s", region, t->code, size_text);
+            } else {
+                snprintf(info, sizeof(info), "N64 game  |  %.4s  |  %s", t->code, size_text);
             }
         } else {
             snprintf(info, sizeof(info), "%lld kB", (long long) (entry->size / 1024));

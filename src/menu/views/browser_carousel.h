@@ -10,6 +10,7 @@
 #define VIEWS_BROWSER_CAROUSEL_H__
 
 #include <stdbool.h>
+#include <stddef.h>
 #include "../menu_state.h"
 
 /** @brief True if the carousel layout should be used (depends on the active theme). */
@@ -28,6 +29,12 @@ void browser_carousel_draw(menu_t *menu);
 
 /** @brief Draw a rounded cover image (cover-fill) or a generated tile when img is NULL. */
 void browser_carousel_cover_draw(const char *name, int type, surface_t *img, int x, int y, int w, int h, int r);
+
+/**
+ * @brief Strip extension and "(Region)", "(Lang)", "[!]" style tags from a file name.
+ * @param region Optional output for a short region code ("EUR", "USA", ...); may be NULL.
+ */
+void browser_carousel_clean_name(const char *raw, bool keep_extension, char *out, size_t size, char *region, size_t region_size);
 
 /** @brief Stop background cover loading (call when leaving the browser view). */
 void browser_carousel_suspend(void);
