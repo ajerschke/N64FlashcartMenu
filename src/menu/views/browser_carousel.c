@@ -46,6 +46,8 @@ typedef struct {
     char code[4];
     char title[21];
     float fade;
+    bool has_accent;
+    color_t accent;
     component_boxart_t *art;
 } tile_info_t;
 
@@ -418,6 +420,33 @@ static void continue_refresh (menu_t *menu) {
     }
 }
 
+static color_t cover_accent (surface_t *img) {
+    // Average a coarse grid of the cover and push it to a lively but not glaring colour.
+    if (!img || img->width < 2 || img->height < 2 || (surface_get_format(img) != FMT_RGBA16)) {
+        return RGBA32(0x4C, 0x7C, 0xE0, 0xFF);
+    }
+    uint32_t r = 0, g = 0, b = 0, n = 0;
+    for (int sy = 1; sy < 8; sy++) {
+        for (int sx = 1; sx < 8; sx++) {
+            int x = (img->width * sx) / 8;
+            int y = (img->height * sy) / 8;
+            uint16_t px = ((uint16_t *) img->buffer)[y * (img->stride / 2) + x];
+            color_t c = color_from_packed16(px);
+            r += c.r; g += c.g; b += c.b; n++;
+        }
+    }
+    float fr = r / (float) n, fg = g / (float) n, fb = b / (float) n;
+    float mx = fmaxf(fr, fmaxf(fg, fb));
+    float mn = fminf(fr, fminf(fg, fb));
+    // Increase saturation and normalise brightness.
+    float k = 1.6f;
+    fr = mn + (fr - mn) * k; fg = mn + (fg - mn) * k; fb = mn + (fb - mn) * k;
+    mx = fmaxf(fr, fmaxf(fg, fb));
+    float scale = (mx > 1.0f) ? (210.0f / mx) : 1.0f;
+    fr = fminf(255.0f, fr * scale); fg = fminf(255.0f, fg * scale); fb = fminf(255.0f, fb * scale);
+    return RGBA32((uint8_t) fr, (uint8_t) fg, (uint8_t) fb, 0xFF);
+}
+
 static void cache_update (menu_t *menu) {
     if (!tiles) {
         return;
@@ -431,6 +460,10 @@ static void cache_update (menu_t *menu) {
             if (t->art && !t->art->image) {
                 ui_components_boxart_free(t->art);
                 t->art = NULL;
+            }
+            if (t->art && t->art->image && !t->has_accent) {
+                t->accent = cover_accent(t->art->image);
+                t->has_accent = true;
             }
             loading_index = -1;
         }
@@ -448,6 +481,10 @@ static void cache_update (menu_t *menu) {
             if (continue_tile.art && !continue_tile.art->image) {
                 ui_components_boxart_free(continue_tile.art);
                 continue_tile.art = NULL;
+            }
+            if (continue_tile.art && continue_tile.art->image && !continue_tile.has_accent) {
+                continue_tile.accent = cover_accent(continue_tile.art->image);
+                continue_tile.has_accent = true;
             }
             loading_index = -1;
         }
@@ -652,6 +689,23 @@ static void toggle_favorite (menu_t *menu, int g) {
     }
 }
 
+static bool glow_active = false;     // showcase ambient glow behind the content
+static float glow_r = 0, glow_g = 0, glow_b = 0;
+
+static color_t background_at (int y, color_t bg) {
+    // Colour of the screen background at line y (flat, or the showcase glow).
+    if (!glow_active || y >= 300 || saver_active) {
+        return bg;
+    }
+    float a = (0x58 / 255.0f) * (1.0f - y / 300.0f);
+    return RGBA32(
+        (uint8_t) (bg.r + (glow_r - bg.r) * a),
+        (uint8_t) (bg.g + (glow_g - bg.g) * a),
+        (uint8_t) (bg.b + (glow_b - bg.b) * a),
+        0xFF
+    );
+}
+
 static void mask_corners (int x0, int y0, int x1, int y1, int r, color_t bg) {
     // Paint the background colour outside the rounded corners of an image.
     for (int i = 0; i < r; i++) {
@@ -660,10 +714,12 @@ static void mask_corners (int x0, int y0, int x1, int y1, int r, color_t bg) {
         if (dx <= 0) {
             continue;
         }
-        ui_components_box_draw(x0, y0 + i, x0 + dx, y0 + i + 1, bg);
-        ui_components_box_draw(x1 - dx, y0 + i, x1, y0 + i + 1, bg);
-        ui_components_box_draw(x0, y1 - 1 - i, x0 + dx, y1 - i, bg);
-        ui_components_box_draw(x1 - dx, y1 - 1 - i, x1, y1 - i, bg);
+        color_t top = background_at(y0 + i, bg);
+        color_t bottom = background_at(y1 - 1 - i, bg);
+        ui_components_box_draw(x0, y0 + i, x0 + dx, y0 + i + 1, top);
+        ui_components_box_draw(x1 - dx, y0 + i, x1, y0 + i + 1, top);
+        ui_components_box_draw(x0, y1 - 1 - i, x0 + dx, y1 - i, bottom);
+        ui_components_box_draw(x1 - dx, y1 - 1 - i, x1, y1 - i, bottom);
     }
 }
 
@@ -840,11 +896,258 @@ static void draw_continue_tile (int x, int y, int size, bool focused) {
 }
 
 
+/* ---------- Showcase layout ---------- */
+
+#define SC_LIST_X0      (326)
+#define SC_LIST_X1      (604)
+#define SC_LIST_Y0      (58)
+#define SC_LIST_Y1      (390)
+#define SC_ROW_H        (30)
+#define SC_COVER_X      (36)
+#define SC_COVER_Y      (58)
+#define SC_COVER_W      (268)
+#define SC_ICON         (32)
+
+static float accent_r = 76.0f, accent_g = 124.0f, accent_b = 224.0f;
+static spring_t spring_list;        // first visible row (in rows)
+static spring_t spring_cover;       // cover slide (pixels)
+static int sc_last_item = -1;
+
+static color_t accent_color (uint8_t a) {
+    return RGBA32((uint8_t) accent_r, (uint8_t) accent_g, (uint8_t) accent_b, a);
+}
+
+static void draw_showcase (menu_t *menu) {
+    const ui_theme_t *th = ui_theme();
+    int groups = tiles ? group_total : 0;
+    int gsel = current_group(menu);
+    if (gsel < 0) gsel = 0;
+    if (groups == 0) {
+        continue_focus = false;
+    }
+    int off = (continue_avail && groups > 0) ? 1 : 0;
+    int items = groups + off;
+    int sel = (continue_focus && off) ? 0 : gsel + off;
+    bool on_continue = (off && sel == 0);
+
+    // Ambient colour follows the selected cover.
+    color_t target = RGBA32(0x4C, 0x7C, 0xE0, 0xFF);
+    if (items > 0) {
+        tile_info_t *t = on_continue ? &continue_tile : &tiles[gsel];
+        if (t->has_accent) {
+            target = t->accent;
+        } else {
+            entry_t *e = on_continue ? &continue_entry : group_entry(menu, gsel);
+            target = tile_color(e->name, e->type == ENTRY_TYPE_DIR);
+        }
+    }
+    float k = 1.0f - expf(-frame_dt * 6.0f);
+    accent_r += (target.r - accent_r) * k;
+    accent_g += (target.g - accent_g) * k;
+    accent_b += (target.b - accent_b) * k;
+    ui_components_rounded_box_draw_gradient(0, 0, DISPLAY_WIDTH, 300, 0, accent_color(0x58), accent_color(0x00), 300);
+    glow_active = true;
+    glow_r = accent_r; glow_g = accent_g; glow_b = accent_b;
+
+    // Top bar.
+    char *dir = path_get(menu->browser.directory);
+    rdpq_text_printn(&(rdpq_textparms_t) { .style_id = STL_GRAY, .width = 380, .height = 20, .wrap = WRAP_ELLIPSES },
+        FNT_DEFAULT, SC_COVER_X, 26, dir, strlen(dir));
+    if (menu->current_time >= 0) {
+        char clock[48];
+        struct tm *tm = localtime(&menu->current_time);
+        strftime(clock, sizeof(clock), "%a %d %b   %H:%M", tm);
+        rdpq_text_printn(&(rdpq_textparms_t) { .style_id = STL_DEFAULT, .width = SC_LIST_X1 - SC_COVER_X, .height = 20, .align = ALIGN_RIGHT, .wrap = WRAP_NONE },
+            FNT_DEFAULT, SC_COVER_X, 26, clock, strlen(clock));
+    }
+
+    // Animation state.
+    if (!anim_valid) {
+        spring_list = (spring_t) { 0.0f, 0.0f };
+        spring_cover = (spring_t) { 0.0f, 0.0f };
+        sc_last_item = sel;
+        anim_valid = true;
+    }
+    if (sel != sc_last_item) {
+        spring_cover.x = (sel > sc_last_item) ? 18.0f : -18.0f;
+        spring_cover.v = 0.0f;
+        spring_ring.x = 6.0f;
+        spring_ring.v = 0.0f;
+        sc_last_item = sel;
+    }
+    if (pending_bump != 0) {
+        spring_bump.v += -300.0f * pending_bump;
+        pending_bump = 0;
+    }
+    int visible = (SC_LIST_Y1 - SC_LIST_Y0 - 8) / SC_ROW_H;
+    float first_target = (float) sel - (visible / 2);
+    if (first_target > items - visible) first_target = (float) (items - visible);
+    if (first_target < 0.0f) first_target = 0.0f;
+    if (fabsf(spring_list.x - first_target) > 12.0f) spring_list.x = first_target;
+    spring_step(&spring_list, first_target, 260.0f, 0.9f, frame_dt);
+    spring_step(&spring_cover, 0.0f, 240.0f, 0.8f, frame_dt);
+    spring_step(&spring_ring, 0.0f, 300.0f, 0.45f, frame_dt);
+    spring_step(&spring_bump, 0.0f, 320.0f, 0.5f, frame_dt);
+
+    // List panel.
+    ui_components_rounded_box_draw(SC_LIST_X0, SC_LIST_Y0, SC_LIST_X1, SC_LIST_Y1, 16, RGBA32(0x00, 0x00, 0x00, 0x48));
+    ui_components_rounded_outline_draw(SC_LIST_X0, SC_LIST_Y0, SC_LIST_X1, SC_LIST_Y1, 16, 1, RGBA32(0xFF, 0xFF, 0xFF, 0x18));
+
+    if (items == 0) {
+        rdpq_text_print(&(rdpq_textparms_t) { .style_id = STL_GRAY, .width = SC_LIST_X1 - SC_LIST_X0, .height = 40, .align = ALIGN_CENTER, .valign = VALIGN_CENTER },
+            FNT_DEFAULT, SC_LIST_X0, (SC_LIST_Y0 + SC_LIST_Y1) / 2 - 20, "This folder is empty");
+    } else {
+        int first = (int) floorf(spring_list.x);
+        float frac = spring_list.x - first;
+        int bump = (int) roundf(spring_bump.x * 0.3f);
+        for (int r = 0; r <= visible; r++) {
+            int i = first + r;
+            if (i < 0 || i >= items) continue;
+            int y = SC_LIST_Y0 + 6 + (int) roundf((r - frac) * SC_ROW_H) + bump;
+            if (y < SC_LIST_Y0 + 2 || y + SC_ROW_H > SC_LIST_Y1 - 2) continue;
+            bool is_cont = (off && i == 0);
+            int g = i - off;
+            entry_t *e = is_cont ? &continue_entry : group_entry(menu, g);
+            if (i == sel && !focus_shortcuts) {
+                ui_components_rounded_box_draw(SC_LIST_X0 + 6, y, SC_LIST_X1 - 6, y + SC_ROW_H - 2, 13, accent_color(0xC0));
+                ui_components_rounded_outline_draw(SC_LIST_X0 + 6, y, SC_LIST_X1 - 6, y + SC_ROW_H - 2, 13, 1, RGBA32(0xFF, 0xFF, 0xFF, 0x70));
+            } else if (i == sel) {
+                ui_components_rounded_box_draw(SC_LIST_X0 + 6, y, SC_LIST_X1 - 6, y + SC_ROW_H - 2, 13, RGBA32(0xFF, 0xFF, 0xFF, 0x18));
+            }
+            // Leading marker: play for Continue, folder bar for folders, colour dot for games.
+            int mx = SC_LIST_X0 + 18, my = y + SC_ROW_H / 2 - 1;
+            if (is_cont) {
+                flat_mode_begin(RGBA32(0xFF, 0xFF, 0xFF, 0xFF));
+                tri(mx - 4, my - 6, mx - 4, my + 6, mx + 6, my);
+                flat_mode_end();
+            } else if (e->type == ENTRY_TYPE_DIR) {
+                ui_components_rounded_box_draw(mx - 7, my - 5, mx + 7, my + 6, 2, RGBA32(0xFF, 0xFF, 0xFF, 0xB0));
+            } else {
+                color_t dot = (tiles[g].has_accent) ? tiles[g].accent : tile_color(e->name, false);
+                ui_components_rounded_box_draw(mx - 5, my - 5, mx + 5, my + 5, 5, dot);
+            }
+            char name[160], region[16];
+            browser_carousel_clean_name(e->name, e->type == ENTRY_TYPE_DIR, name, sizeof(name), region, sizeof(region));
+            if (is_cont) {
+                char tmp[170];
+                snprintf(tmp, sizeof(tmp), "Continue: %s", name);
+                snprintf(name, sizeof(name), "%s", tmp);
+            }
+            rdpq_text_printn(&(rdpq_textparms_t) { .style_id = STL_WHITE, .width = 196, .height = 20, .wrap = WRAP_ELLIPSES },
+                FNT_DEFAULT, SC_LIST_X0 + 34, y + 5, name, strlen(name));
+            // Trailing info: version count, favourite star or region.
+            int rx = SC_LIST_X1 - 18;
+            if (!is_cont && group_is_favorite(menu, g)) {
+                star_shape(rx - 2, my, 7.0f, 3.0f, RGBA32(0xFF, 0xC8, 0x1E, 0xFF));
+                rx -= 20;
+            }
+            char tail[16] = "";
+            if (!is_cont && group_count[g] > 1) {
+                snprintf(tail, sizeof(tail), "x%d", group_count[g]);
+            } else if (region[0]) {
+                snprintf(tail, sizeof(tail), "%s", region);
+            }
+            if (tail[0]) {
+                rdpq_text_printn(&(rdpq_textparms_t) { .style_id = STL_GRAY, .width = 50, .height = 20, .align = ALIGN_RIGHT, .wrap = WRAP_NONE },
+                    FNT_DEFAULT, rx - 50, y + 5, tail, strlen(tail));
+            }
+        }
+        // Scroll indicator.
+        if (items > visible) {
+            int track = SC_LIST_Y1 - SC_LIST_Y0 - 24;
+            int thumb = (track * visible) / items;
+            if (thumb < 16) thumb = 16;
+            int ty = SC_LIST_Y0 + 12 + (int) ((track - thumb) * (spring_list.x / (float) (items - visible)));
+            ui_components_rounded_box_draw(SC_LIST_X1 - 5, ty, SC_LIST_X1 - 2, ty + thumb, 1, RGBA32(0xFF, 0xFF, 0xFF, 0x60));
+        }
+
+        // Big cover of the selected item.
+        int cx = SC_COVER_X + (int) roundf(spring_cover.x);
+        if (on_continue) {
+            draw_continue_tile(cx, SC_COVER_Y, SC_COVER_W, false);
+        } else {
+            draw_tile(menu, gsel, cx, SC_COVER_Y, SC_COVER_W, false);
+        }
+
+        // Title and details.
+        entry_t *e = on_continue ? &continue_entry : group_entry(menu, gsel);
+        tile_info_t *t = on_continue ? &continue_tile : &tiles[gsel];
+        char name[160], region[16];
+        browser_carousel_clean_name(e->name, e->type == ENTRY_TYPE_DIR, name, sizeof(name), region, sizeof(region));
+        int ty = SC_COVER_Y + TILE_H(SC_COVER_W) + 14;
+        rdpq_text_printn(&(rdpq_textparms_t) { .style_id = STL_WHITE, .width = SC_COVER_W, .height = 20, .wrap = WRAP_ELLIPSES },
+            FNT_DEFAULT, SC_COVER_X, ty, name, strlen(name));
+        char info[96];
+        if (on_continue) {
+            snprintf(info, sizeof(info), "Last played%s%s", region[0] ? "  |  " : "", region);
+        } else if (group_count[gsel] > 1) {
+            snprintf(info, sizeof(info), "%d versions", group_count[gsel]);
+        } else if (e->type == ENTRY_TYPE_DIR) {
+            snprintf(info, sizeof(info), "Folder");
+        } else if (e->type == ENTRY_TYPE_ROM && t->is_rom) {
+            char size_text[24];
+            if (e->size >= 1024 * 1024) {
+                snprintf(size_text, sizeof(size_text), "%lld MB", (long long) (e->size / (1024 * 1024)));
+            } else {
+                snprintf(size_text, sizeof(size_text), "%lld kB", (long long) (e->size / 1024));
+            }
+            snprintf(info, sizeof(info), "%s%s%.4s  |  %s", region, region[0] ? "  |  " : "", t->code, size_text);
+        } else {
+            snprintf(info, sizeof(info), "%lld kB", (long long) (e->size / 1024));
+        }
+        rdpq_text_printn(&(rdpq_textparms_t) { .style_id = STL_GRAY, .width = SC_COVER_W, .height = 20, .wrap = WRAP_ELLIPSES },
+            FNT_DEFAULT, SC_COVER_X, ty + 20, info, strlen(info));
+    }
+
+    // Shortcut icons under the cover.
+    int iy = SC_LIST_Y1 - SC_ICON;
+    for (int i = 0; i < SHORTCUT_COUNT; i++) {
+        int x0 = SC_COVER_X + i * (SC_ICON + 14);
+        bool f = focus_shortcuts && i == shortcut_selected;
+        ui_components_rounded_box_draw(x0, iy, x0 + SC_ICON, iy + SC_ICON, SC_ICON / 2, f ? accent_color(0xE0) : RGBA32(0xFF, 0xFF, 0xFF, 0x14));
+        shortcuts[i].icon(x0 + SC_ICON / 2, iy + SC_ICON / 2, f ? RGBA32(0xFF, 0xFF, 0xFF, 0xFF) : shortcuts[i].color);
+        if (f) {
+            int pad = 4 + (int) roundf(spring_shortcut.x);
+            ui_components_rounded_outline_draw(x0 - pad, iy - pad, x0 + SC_ICON + pad, iy + SC_ICON + pad, SC_ICON / 2 + pad, 2, RGBA32(0xFF, 0xFF, 0xFF, 0xD0));
+            rdpq_text_print(&(rdpq_textparms_t) { .style_id = STL_DEFAULT, .width = SC_COVER_W, .height = 20, .wrap = WRAP_NONE },
+                FNT_DEFAULT, SC_COVER_X, iy - 26, shortcuts[i].label);
+        }
+    }
+    if (shortcut_selected != last_shortcut || !focus_shortcuts) {
+        if (focus_shortcuts) {
+            spring_shortcut.x = 6.0f;
+            spring_shortcut.v = 0.0f;
+        }
+        last_shortcut = focus_shortcuts ? shortcut_selected : -1;
+    }
+    spring_step(&spring_shortcut, 0.0f, 300.0f, 0.42f, frame_dt);
+
+    // Footer.
+    ui_components_box_draw(SC_COVER_X, LAYOUT_ACTIONS_SEPARATOR_Y + 1, SC_LIST_X1, LAYOUT_ACTIONS_SEPARATOR_Y + 2, th->separator);
+    const char *action = "A: Open";
+    if (focus_shortcuts) {
+        action = "A: Open";
+    } else if (on_continue) {
+        action = "A: Continue";
+    } else if (items > 0) {
+        entry_t *e = group_entry(menu, gsel);
+        action = (e->type == ENTRY_TYPE_ROM) ? ((group_count[gsel] > 1) ? "A: Versions" : "A: Start") : "A: Open";
+    }
+    ui_components_actions_bar_text_draw(STL_DEFAULT, ALIGN_LEFT, VALIGN_TOP, "%s\nB: Back", action);
+    ui_components_actions_bar_text_draw(STL_DEFAULT, ALIGN_CENTER, VALIGN_TOP,
+        focus_shortcuts ? "◀ ▶ Shortcuts\nB: List" : "▲▼ Browse  C: A-Z\n◀ Shortcuts");
+    ui_components_actions_bar_text_draw(STL_DEFAULT, ALIGN_RIGHT, VALIGN_TOP, "Start: Menu  R: Options\nZ: Favorite");
+}
+
 /* ---------- public API ---------- */
 
 bool browser_carousel_active (void) {
     ui_theme_id_t id = ui_theme_get_id();
-    return id == UI_THEME_CONSOLE_LIGHT || id == UI_THEME_CONSOLE_DARK;
+    return id == UI_THEME_CONSOLE_LIGHT || id == UI_THEME_CONSOLE_DARK || id == UI_THEME_SHOWCASE;
+}
+
+static bool showcase_layout (void) {
+    return ui_theme_get_id() == UI_THEME_SHOWCASE;
 }
 
 void browser_carousel_suspend (void) {
@@ -1012,7 +1315,7 @@ bool browser_carousel_process (menu_t *menu) {
         } else if (menu->actions.go_right && shortcut_selected < SHORTCUT_COUNT - 1) {
             shortcut_selected++;
             sound_play_effect(SFX_CURSOR);
-        } else if (menu->actions.go_up || menu->actions.back) {
+        } else if (menu->actions.go_up || menu->actions.back || (showcase_layout() && menu->actions.go_right)) {
             focus_shortcuts = false;
             sound_play_effect(SFX_CURSOR);
         } else if (menu->actions.enter) {
@@ -1026,6 +1329,28 @@ bool browser_carousel_process (menu_t *menu) {
         menu->actions.enter = false;
         menu->actions.back = false;
         return false;
+    }
+
+    if (showcase_layout()) {
+        // Vertical list: up/down browse, left goes to the shortcut icons under the cover,
+        // all C buttons jump between initial letters.
+        bool up = menu->actions.go_up, down = menu->actions.go_down;
+        bool left = menu->actions.go_left, right = menu->actions.go_right;
+        if (left && !menu->actions.go_fast && !up && !down) {
+            focus_shortcuts = true;
+            shortcut_selected = SHORTCUT_COUNT - 1;
+            menu->actions.go_left = false;
+            sound_play_effect(SFX_CURSOR);
+            return true;
+        }
+        if (menu->actions.go_fast) {
+            up = up || left;
+            down = down || right;
+        }
+        menu->actions.go_left = up;
+        menu->actions.go_right = down;
+        menu->actions.go_up = false;
+        menu->actions.go_down = false;
     }
 
     if (menu->actions.go_down && !menu->actions.go_left && !menu->actions.go_right) {
@@ -1257,6 +1582,7 @@ static void draw_toast (void) {
 
 void browser_carousel_draw (menu_t *menu) {
     const ui_theme_t *th = ui_theme();
+    glow_active = false;
     cache_sync(menu);
     cache_update(menu);
 
@@ -1274,6 +1600,16 @@ void browser_carousel_draw (menu_t *menu) {
     }
     if (saver_active) {
         draw_screensaver(menu);
+        return;
+    }
+
+    if (showcase_layout()) {
+        draw_showcase(menu);
+        if (picker_open && tiles) {
+            draw_picker(menu);
+        }
+        draw_jump_letter();
+        draw_toast();
         return;
     }
 

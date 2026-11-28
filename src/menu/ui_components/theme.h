@@ -16,6 +16,7 @@ typedef enum {
     UI_THEME_GLASS,         /**< Translucent rounded panels over a soft gradient */
     UI_THEME_CONSOLE_LIGHT, /**< Flat, rounded, light console home screen look */
     UI_THEME_CONSOLE_DARK,  /**< Flat, rounded, dark console home screen look */
+    UI_THEME_SHOWCASE,      /**< Big cover + fast game list, ambient colour from the cover */
     UI_THEME_COUNT,
 } ui_theme_id_t;
 
@@ -28,6 +29,8 @@ typedef struct {
     bool gradient_background;
     /** Pulse the selection outline (console themes). */
     bool pulsing_focus;
+    /** Animated layouts that benefit from 60 fps. */
+    bool animated;
     /** Corner radius for panels (modern themes). */
     int radius;
 

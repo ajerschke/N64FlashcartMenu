@@ -239,6 +239,7 @@ static component_context_menu_t set_ui_theme_type_context_menu = {
         {.text = "Liquid Glass", .action = set_ui_theme_type, .arg = (void *)(uintptr_t)(UI_THEME_GLASS) },
         {.text = "Console Light", .action = set_ui_theme_type, .arg = (void *)(uintptr_t)(UI_THEME_CONSOLE_LIGHT) },
         {.text = "Console Dark", .action = set_ui_theme_type, .arg = (void *)(uintptr_t)(UI_THEME_CONSOLE_DARK) },
+        {.text = "Showcase", .action = set_ui_theme_type, .arg = (void *)(uintptr_t)(UI_THEME_SHOWCASE) },
         COMPONENT_CONTEXT_MENU_LIST_END,
     }
 };

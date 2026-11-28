@@ -92,6 +92,7 @@ static const ui_theme_t themes[UI_THEME_COUNT] = {
         .modern = true,
         .gradient_background = false,
         .pulsing_focus = true,
+        .animated = true,
         .radius = 10,
         .background_empty = RGBA32(0xEC, 0xEC, 0xEF, 0xFF),
         .background_overlay = RGBA32(0xEC, 0xEC, 0xEF, 0xC8),
@@ -127,6 +128,7 @@ static const ui_theme_t themes[UI_THEME_COUNT] = {
         .modern = true,
         .gradient_background = false,
         .pulsing_focus = true,
+        .animated = true,
         .radius = 10,
         .background_empty = RGBA32(0x26, 0x27, 0x2C, 0xFF),
         .background_overlay = RGBA32(0x26, 0x27, 0x2C, 0xC0),
@@ -156,6 +158,41 @@ static const ui_theme_t themes[UI_THEME_COUNT] = {
             RGBA32(0xA3, 0xA5, 0xAE, 0xFF),
         },
     },
+    [UI_THEME_SHOWCASE] = {
+        .id = UI_THEME_SHOWCASE,
+        .modern = true,
+        .gradient_background = false,
+        .pulsing_focus = false,
+        .animated = true,
+        .radius = 10,
+        .background_empty = RGBA32(0x0F, 0x10, 0x14, 0xFF),
+        .background_overlay = RGBA32(0x0F, 0x10, 0x14, 0xC0),
+        .border = RGBA32(0x44, 0x46, 0x4E, 0xFF),
+        .panel_top = RGBA32(0x1D, 0x1F, 0x25, 0xFF),
+        .panel_bottom = RGBA32(0x17, 0x18, 0x1D, 0xFF),
+        .panel_edge = RGBA32(0x2E, 0x30, 0x38, 0xFF),
+        .panel_shine = RGBA32(0x3E, 0x40, 0x47, 0xFF),
+        .separator = RGBA32(0x2A, 0x2C, 0x33, 0xFF),
+        .progressbar_bg = RGBA32(0x44, 0x46, 0x4E, 0xFF),
+        .progressbar_done = RGBA32(0x4C, 0x9A, 0xFF, 0xFF),
+        .scrollbar_bg = RGBA32(0x3C, 0x3E, 0x45, 0xFF),
+        .scrollbar_inactive = RGBA32(0x3C, 0x3E, 0x45, 0xFF),
+        .scrollbar_position = RGBA32(0x8A, 0x8D, 0x98, 0xFF),
+        .dialog_bg = RGBA32(0x1D, 0x1F, 0x25, 0xFF),
+        .boxart_loading = RGBA32(0x3C, 0x3E, 0x45, 0xFF),
+        .highlight = RGBA32(0x2C, 0x2F, 0x3A, 0xFF),
+        .highlight_edge = RGBA32(0x7A, 0x7E, 0x8C, 0xFF),
+        .focus = RGBA32(0xF2, 0xF2, 0xF5, 0xFF),
+        .tab_inactive_border = RGBA32(0x44, 0x46, 0x4E, 0xFF),
+        .tab_active_border = RGBA32(0x4C, 0x9A, 0xFF, 0xFF),
+        .tab_inactive_bg = RGBA32(0x33, 0x35, 0x3B, 0xFF),
+        .tab_active_bg = RGBA32(0x4A, 0x4D, 0x57, 0xFF),
+        .text = {
+            RGBA32(0xF1, 0xF1, 0xF4, 0xFF), RGBA32(0x7C, 0xE6, 0x9C, 0xFF), RGBA32(0x8C, 0xC4, 0xFF, 0xFF),
+            RGBA32(0xFF, 0xD8, 0x6A, 0xFF), RGBA32(0xFF, 0xA8, 0x5A, 0xFF), RGBA32(0xFF, 0x78, 0x78, 0xFF),
+            RGBA32(0xA3, 0xA5, 0xAE, 0xFF),
+        },
+    },
 };
 
 static const char *theme_names[UI_THEME_COUNT] = {
@@ -163,6 +200,7 @@ static const char *theme_names[UI_THEME_COUNT] = {
     [UI_THEME_GLASS] = "Liquid Glass",
     [UI_THEME_CONSOLE_LIGHT] = "Console Light",
     [UI_THEME_CONSOLE_DARK] = "Console Dark",
+    [UI_THEME_SHOWCASE] = "Showcase",
 };
 
 static const ui_theme_t *current = &themes[UI_THEME_CLASSIC];
@@ -171,7 +209,7 @@ static int animation_fps = 60;
 
 static void apply_fps_limit (void) {
     // The console themes animate a lot; give them up to 60 fps if wanted.
-    display_set_fps_limit((current->pulsing_focus && animation_fps == 60) ? 60.0f : 30.0f);
+    display_set_fps_limit((current->animated && animation_fps == 60) ? 60.0f : 30.0f);
 }
 
 void ui_theme_set_animation_fps(int fps) {
