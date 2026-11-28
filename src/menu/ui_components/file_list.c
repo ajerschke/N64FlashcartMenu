@@ -13,6 +13,7 @@
 #include "../ui_components.h"
 #include "../fonts.h"
 #include "constants.h"
+#include "../i18n.h"
 
 /**
  * @brief Icon string for directory entries in the file list.
@@ -177,7 +178,7 @@ void ui_components_file_list_draw(
             FNT_DEFAULT,
             name_x,
             header_y,
-            column_header
+            tr(column_header)
         );
         ui_components_scrollbar_draw(
             LIST_SCROLLBAR_X,
@@ -204,7 +205,7 @@ void ui_components_file_list_draw(
                 FNT_DEFAULT,
                 name_x,
                 name_y,
-                empty_message ? empty_message : "** no entries **"
+                tr(empty_message ? empty_message : "** no entries **")
             );
         } else {
             ui_components_main_text_draw(

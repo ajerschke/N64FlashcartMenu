@@ -8,6 +8,7 @@
 #include "../fonts.h"
 #include "../sound.h"
 #include "constants.h"
+#include "../i18n.h"
 
 /**
  * @brief Get the current submenu from a context menu component.
@@ -130,7 +131,7 @@ void ui_components_context_menu_draw(component_context_menu_t *cm) {
     );
 
     for (int i = 0; i < cm->row_count; i++) {
-        const char *text = cm->list[i].text;
+        const char *text = tr(cm->list[i].text);
         rdpq_paragraph_builder_span(text, strlen(text));
         if (cm->list[i + 1].text != NULL) {
             rdpq_paragraph_builder_newline();

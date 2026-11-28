@@ -13,6 +13,7 @@
 #include <libdragon.h>
 
 #include "browser_carousel.h"
+#include "../i18n.h"
 #include "../bookkeeping.h"
 #include "../fonts.h"
 #include "../path.h"
@@ -70,7 +71,7 @@ static int *group_count = NULL;     // number of entries in each group
 static int *entry_group = NULL;     // group index of each entry
 static int group_total = 0;
 
-/* "Continue" tile: the most recently played game, shown first in the row. */
+/* tr("Continue") tile: the most recently played game, shown first in the row. */
 static bool continue_avail = false;
 static bool continue_focus = false;
 static bool continue_first_open = true;
@@ -680,12 +681,12 @@ static void toggle_favorite (menu_t *menu, int g) {
         path_free(path);
     }
     if (removed) {
-        show_toast("Removed from favorites");
+        show_toast(tr("Removed from favorites"));
     } else {
         path_t *path = path_clone_push(menu->browser.directory, rep->name);
         bookkeeping_favorite_add(&menu->bookkeeping, path, NULL, BOOKKEEPING_TYPE_ROM);
         path_free(path);
-        show_toast("Added to favorites");
+        show_toast(tr("Added to favorites"));
     }
 }
 
@@ -879,14 +880,14 @@ static void draw_continue_tile (int x, int y, int size, bool focused) {
     display_name(&continue_entry, name, sizeof(name));
     cover_draw_alpha(name, ENTRY_TYPE_ROM, img, x, y, size, hgt, r, alpha);
 
-    // "Continue" badge with a play triangle.
+    // tr("Continue") badge with a play triangle.
     int bx = x + 8, by = y + 8, bw = 96;
     ui_components_rounded_box_draw(bx, by, bx + bw, by + 22, 11, ui_theme()->progressbar_done);
     flat_mode_begin(RGBA32(0xFF, 0xFF, 0xFF, 0xFF));
     tri(bx + 10, by + 6, bx + 10, by + 16, bx + 18, by + 11);
     flat_mode_end();
     rdpq_text_print(&(rdpq_textparms_t) { .style_id = STL_WHITE, .width = bw - 22, .height = 22, .valign = VALIGN_CENTER, .wrap = WRAP_NONE },
-        FNT_DEFAULT, bx + 22, by, "Continue");
+        FNT_DEFAULT, bx + 22, by, tr("Continue"));
 
     if (focused) {
         int pad = 6 + (int) roundf(spring_ring.x);
@@ -995,7 +996,7 @@ static void draw_showcase (menu_t *menu) {
 
     if (items == 0) {
         rdpq_text_print(&(rdpq_textparms_t) { .style_id = STL_GRAY, .width = SC_LIST_X1 - SC_LIST_X0, .height = 40, .align = ALIGN_CENTER, .valign = VALIGN_CENTER },
-            FNT_DEFAULT, SC_LIST_X0, (SC_LIST_Y0 + SC_LIST_Y1) / 2 - 20, "This folder is empty");
+            FNT_DEFAULT, SC_LIST_X0, (SC_LIST_Y0 + SC_LIST_Y1) / 2 - 20, tr("This folder is empty"));
     } else {
         int first = (int) floorf(spring_list.x);
         float frac = spring_list.x - first;
@@ -1030,7 +1031,7 @@ static void draw_showcase (menu_t *menu) {
             browser_carousel_clean_name(e->name, e->type == ENTRY_TYPE_DIR, name, sizeof(name), region, sizeof(region));
             if (is_cont) {
                 char tmp[170];
-                snprintf(tmp, sizeof(tmp), "Continue: %s", name);
+                snprintf(tmp, sizeof(tmp), tr("Continue: %s"), name);
                 snprintf(name, sizeof(name), "%s", tmp);
             }
             rdpq_text_printn(&(rdpq_textparms_t) { .style_id = STL_WHITE, .width = 196, .height = 20, .wrap = WRAP_ELLIPSES },
@@ -1079,11 +1080,11 @@ static void draw_showcase (menu_t *menu) {
             FNT_DEFAULT, SC_COVER_X, ty, name, strlen(name));
         char info[96];
         if (on_continue) {
-            snprintf(info, sizeof(info), "Last played%s%s", region[0] ? "  |  " : "", region);
+            snprintf(info, sizeof(info), tr("Last played%s%s"), region[0] ? "  |  " : "", region);
         } else if (group_count[gsel] > 1) {
-            snprintf(info, sizeof(info), "%d versions", group_count[gsel]);
+            snprintf(info, sizeof(info), tr("%d versions"), group_count[gsel]);
         } else if (e->type == ENTRY_TYPE_DIR) {
-            snprintf(info, sizeof(info), "Folder");
+            snprintf(info, sizeof(info), tr("Folder"));
         } else if (e->type == ENTRY_TYPE_ROM && t->is_rom) {
             char size_text[24];
             if (e->size >= 1024 * 1024) {
@@ -1110,7 +1111,7 @@ static void draw_showcase (menu_t *menu) {
             int pad = 4 + (int) roundf(spring_shortcut.x);
             ui_components_rounded_outline_draw(x0 - pad, iy - pad, x0 + SC_ICON + pad, iy + SC_ICON + pad, SC_ICON / 2 + pad, 2, RGBA32(0xFF, 0xFF, 0xFF, 0xD0));
             rdpq_text_print(&(rdpq_textparms_t) { .style_id = STL_DEFAULT, .width = SC_COVER_W, .height = 20, .wrap = WRAP_NONE },
-                FNT_DEFAULT, SC_COVER_X, iy - 26, shortcuts[i].label);
+                FNT_DEFAULT, SC_COVER_X, iy - 26, tr(shortcuts[i].label));
         }
     }
     if (shortcut_selected != last_shortcut || !focus_shortcuts) {
@@ -1124,19 +1125,19 @@ static void draw_showcase (menu_t *menu) {
 
     // Footer.
     ui_components_box_draw(SC_COVER_X, LAYOUT_ACTIONS_SEPARATOR_Y + 1, SC_LIST_X1, LAYOUT_ACTIONS_SEPARATOR_Y + 2, th->separator);
-    const char *action = "A: Open";
+    const char *action = tr("A: Open");
     if (focus_shortcuts) {
-        action = "A: Open";
+        action = tr("A: Open");
     } else if (on_continue) {
-        action = "A: Continue";
+        action = tr("A: Continue");
     } else if (items > 0) {
         entry_t *e = group_entry(menu, gsel);
-        action = (e->type == ENTRY_TYPE_ROM) ? ((group_count[gsel] > 1) ? "A: Versions" : "A: Start") : "A: Open";
+        action = (e->type == ENTRY_TYPE_ROM) ? ((group_count[gsel] > 1) ? tr("A: Versions") : tr("A: Start")) : tr("A: Open");
     }
     ui_components_actions_bar_text_draw(STL_DEFAULT, ALIGN_LEFT, VALIGN_TOP, "%s\nB: Back", action);
     ui_components_actions_bar_text_draw(STL_DEFAULT, ALIGN_CENTER, VALIGN_TOP,
-        focus_shortcuts ? "◀ ▶ Shortcuts\nB: List" : "▲▼ Browse  C: A-Z\n◀ Shortcuts");
-    ui_components_actions_bar_text_draw(STL_DEFAULT, ALIGN_RIGHT, VALIGN_TOP, "Start: Menu  R: Options\nZ: Favorite");
+        focus_shortcuts ? "◀ ▶ Shortcuts\nB: List" : "▲▼ Browse  C: A-Z\n◀ Shortcuts  Z: Favorite");
+    ui_components_actions_bar_text_draw(STL_DEFAULT, ALIGN_RIGHT, VALIGN_TOP, "Start: Menu\nR: Options");
 }
 
 /* ---------- public API ---------- */
@@ -1483,7 +1484,7 @@ static void draw_picker (menu_t *menu) {
     rdpq_text_printn(&(rdpq_textparms_t) { .style_id = STL_BLUE, .width = x1 - x0 - 48, .height = 22, .wrap = WRAP_ELLIPSES },
         FNT_DEFAULT, x0 + 24, y0 + 18, name, strlen(name));
     char sub[48];
-    snprintf(sub, sizeof(sub), "%d versions - choose one to start", n);
+    snprintf(sub, sizeof(sub), tr("%d versions - choose one to start"), n);
     rdpq_text_print(&(rdpq_textparms_t) { .style_id = STL_GRAY, .width = x1 - x0 - 48, .height = 22, .wrap = WRAP_NONE },
         FNT_DEFAULT, x0 + 24, y0 + 40, sub);
 
@@ -1509,7 +1510,7 @@ static void draw_picker (menu_t *menu) {
     }
 
     rdpq_text_print(&(rdpq_textparms_t) { .style_id = STL_GRAY, .width = x1 - x0 - 48, .height = 22, .align = ALIGN_RIGHT, .wrap = WRAP_NONE },
-        FNT_DEFAULT, x0 + 24, y1 - 34, "A: Start    B: Back    ▲▼: Choose");
+        FNT_DEFAULT, x0 + 24, y1 - 34, tr("A: Start    B: Back    ▲▼: Choose"));
 }
 
 static void draw_jump_letter (void) {
@@ -1642,7 +1643,7 @@ void browser_carousel_draw (menu_t *menu) {
     if (entries <= 0) {
         rdpq_text_print(
             &(rdpq_textparms_t) { .style_id = STL_GRAY, .width = DISPLAY_WIDTH, .height = 40, .align = ALIGN_CENTER, .valign = VALIGN_CENTER },
-            FNT_DEFAULT, 0, ROW_CENTER_Y - 20, "This folder is empty"
+            FNT_DEFAULT, 0, ROW_CENTER_Y - 20, tr("This folder is empty")
         );
     } else {
         // Keep the focused tile in the second slot while scrolling (like a console home screen).
@@ -1741,7 +1742,7 @@ void browser_carousel_draw (menu_t *menu) {
         if (on_continue) {
             char clean[160], region[16];
             browser_carousel_clean_name(continue_name, false, clean, sizeof(clean), region, sizeof(region));
-            snprintf(info, sizeof(info), "Last played%s%s  |  %.4s", region[0] ? "  |  " : "", region, t->code);
+            snprintf(info, sizeof(info), tr("Last played%s%s  |  %.4s"), region[0] ? "  |  " : "", region, t->code);
         } else if (group_count[gsel] > 1) {
             char regions[48] = "";
             for (int k = 0; k < group_count[gsel] && strlen(regions) < 30; k++) {
@@ -1752,9 +1753,9 @@ void browser_carousel_draw (menu_t *menu) {
                     strcat(regions, region);
                 }
             }
-            snprintf(info, sizeof(info), "N64 game  |  %d versions%s%s", group_count[gsel], regions[0] ? "  |  " : "", regions);
+            snprintf(info, sizeof(info), tr("N64 game  |  %d versions%s%s"), group_count[gsel], regions[0] ? "  |  " : "", regions);
         } else if (entry->type == ENTRY_TYPE_DIR) {
-            snprintf(info, sizeof(info), "Folder");
+            snprintf(info, sizeof(info), tr("Folder"));
         } else if (entry->type == ENTRY_TYPE_ROM && t && t->is_rom) {
             char clean[160], region[16];
             browser_carousel_clean_name(entry->name, false, clean, sizeof(clean), region, sizeof(region));
@@ -1765,9 +1766,9 @@ void browser_carousel_draw (menu_t *menu) {
                 snprintf(size_text, sizeof(size_text), "%lld kB", (long long) (entry->size / 1024));
             }
             if (region[0]) {
-                snprintf(info, sizeof(info), "N64 game  |  %s  |  %.4s  |  %s", region, t->code, size_text);
+                snprintf(info, sizeof(info), tr("N64 game  |  %s  |  %.4s  |  %s"), region, t->code, size_text);
             } else {
-                snprintf(info, sizeof(info), "N64 game  |  %.4s  |  %s", t->code, size_text);
+                snprintf(info, sizeof(info), tr("N64 game  |  %.4s  |  %s"), t->code, size_text);
             }
         } else {
             snprintf(info, sizeof(info), "%lld kB", (long long) (entry->size / 1024));
@@ -1778,7 +1779,7 @@ void browser_carousel_draw (menu_t *menu) {
         );
         char position[32];
         if (on_continue) {
-            snprintf(position, sizeof(position), "A: Play");
+            snprintf(position, sizeof(position), tr("A: Play"));
         } else {
             snprintf(position, sizeof(position), "%d / %d", gsel + 1, groups);
         }
@@ -1812,7 +1813,7 @@ void browser_carousel_draw (menu_t *menu) {
             ui_components_rounded_outline_draw(x0 - pad, y0 - pad, x0 + SHORTCUT_SIZE + pad, y0 + SHORTCUT_SIZE + pad, SHORTCUT_SIZE / 2 + pad, 3, ui_theme_focus_color());
             rdpq_text_print(
                 &(rdpq_textparms_t) { .style_id = STL_DEFAULT, .width = 200, .height = 20, .align = ALIGN_CENTER, .wrap = WRAP_NONE },
-                FNT_DEFAULT, x0 + SHORTCUT_SIZE / 2 - 100, y0 + SHORTCUT_SIZE + 12, shortcuts[i].label
+                FNT_DEFAULT, x0 + SHORTCUT_SIZE / 2 - 100, y0 + SHORTCUT_SIZE + 12, tr(shortcuts[i].label)
             );
         }
     }
@@ -1820,24 +1821,24 @@ void browser_carousel_draw (menu_t *menu) {
     // Footer.
     ui_components_box_draw(ROW_X0, LAYOUT_ACTIONS_SEPARATOR_Y + 1, DISPLAY_WIDTH - ROW_X0, LAYOUT_ACTIONS_SEPARATOR_Y + 2, th->separator);
 
-    const char *action = "A: Open";
+    const char *action = tr("A: Open");
     if (!focus_shortcuts && continue_focus && continue_avail) {
-        action = "A: Continue";
+        action = tr("A: Continue");
     } else if (!focus_shortcuts && groups > 0) {
         switch (group_entry(menu, gsel)->type) {
-            case ENTRY_TYPE_ROM: action = (group_count[gsel] > 1) ? "A: Versions" : "A: Start"; break;
-            case ENTRY_TYPE_DISK: action = "A: Load"; break;
-            case ENTRY_TYPE_DIR: action = "A: Open"; break;
-            default: action = "A: Show"; break;
+            case ENTRY_TYPE_ROM: action = (group_count[gsel] > 1) ? tr("A: Versions") : tr("A: Start"); break;
+            case ENTRY_TYPE_DISK: action = tr("A: Load"); break;
+            case ENTRY_TYPE_DIR: action = tr("A: Open"); break;
+            default: action = tr("A: Show"); break;
         }
     }
     ui_components_actions_bar_text_draw(STL_DEFAULT, ALIGN_LEFT, VALIGN_TOP,
         "%s\n^%02XB: Back^00", action,
         (focus_shortcuts || !path_is_root(menu->browser.directory)) ? STL_DEFAULT : STL_GRAY);
     ui_components_actions_bar_text_draw(STL_DEFAULT, ALIGN_CENTER, VALIGN_TOP,
-        focus_shortcuts ? "◀ ▶ Shortcuts\n▲ Games" : "◀ ▶ Browse  C◀▶: A-Z\n▼ Shortcuts");
+        focus_shortcuts ? "◀ ▶ Shortcuts\n▲ Games" : "◀ ▶ Browse  C◀▶: A-Z\n▼ Shortcuts  Z: Favorite");
     ui_components_actions_bar_text_draw(STL_DEFAULT, ALIGN_RIGHT, VALIGN_TOP,
-        "Start: Menu\nR: Options  Z: Favorite");
+        "Start: Menu\nR: Options");
 
     if (picker_open && tiles) {
         draw_picker(menu);

@@ -8,6 +8,7 @@
 #include "../ui_components/constants.h"
 #include "views.h"
 #include "browser_carousel.h"
+#include "../i18n.h"
 #include <libcart/cart.h>
 #include <string.h>
 
@@ -909,7 +910,7 @@ static void draw_console_details (menu_t *menu) {
     browser_carousel_clean_name(rom_filename ? rom_filename : "", false, name, sizeof(name), region, sizeof(region));
 
     char header[48];
-    snprintf(header, sizeof(header), region[0] ? "N64 game  |  %s" : "N64 game", region);
+    snprintf(header, sizeof(header), region[0] ? tr("N64 game  |  %s") : tr("N64 game"), region);
     rdpq_text_print(&(rdpq_textparms_t) { .style_id = STL_GRAY, .width = 300, .height = 20, .wrap = WRAP_NONE },
         FNT_DEFAULT, 40, 30, header);
 
@@ -936,9 +937,9 @@ static void draw_console_details (menu_t *menu) {
     int y = 112;
     for (int i = 0; i < 7; i++) {
         rdpq_text_print(&(rdpq_textparms_t) { .style_id = STL_GRAY, .width = 130, .height = 22, .wrap = WRAP_NONE },
-            FNT_DEFAULT, rx, y, labels[i]);
+            FNT_DEFAULT, rx, y, tr(labels[i]));
         rdpq_text_print(&(rdpq_textparms_t) { .style_id = STL_DEFAULT, .width = rw - 130, .height = 22, .wrap = WRAP_ELLIPSES },
-            FNT_DEFAULT, rx + 130, y, values[i]);
+            FNT_DEFAULT, rx + 130, y, tr(values[i]));
         y += 21;
     }
 
@@ -955,13 +956,13 @@ static void draw_console_details (menu_t *menu) {
     ui_components_rounded_box_draw(bx0, by0, bx1, by1, 22, th->progressbar_done);
     ui_components_rounded_outline_draw(bx0 - 6, by0 - 6, bx1 + 6, by1 + 6, 28, 3, ui_theme_focus_color());
     rdpq_text_print(&(rdpq_textparms_t) { .style_id = STL_WHITE, .width = bx1 - bx0, .height = by1 - by0, .align = ALIGN_CENTER, .valign = VALIGN_CENTER, .wrap = WRAP_NONE },
-        FNT_DEFAULT, bx0, by0, "A   Start game");
+        FNT_DEFAULT, bx0, by0, tr("A   Start game"));
 
     int sx0 = 350, sx1 = DISPLAY_WIDTH - 40;
     ui_components_rounded_box_draw(sx0 + 1, by0 + 3, sx1 + 1, by1 + 3, 22, RGBA32(0x00, 0x00, 0x00, 0x20));
     ui_components_rounded_box_draw(sx0, by0, sx1, by1, 22, th->panel_top);
     rdpq_text_print(&(rdpq_textparms_t) { .style_id = STL_DEFAULT, .width = sx1 - sx0, .height = by1 - by0, .align = ALIGN_CENTER, .valign = VALIGN_CENTER, .wrap = WRAP_NONE },
-        FNT_DEFAULT, sx0, by0, "R   Options");
+        FNT_DEFAULT, sx0, by0, tr("R   Options"));
 
     ui_components_box_draw(40, LAYOUT_ACTIONS_SEPARATOR_Y + 1, DISPLAY_WIDTH - 40, LAYOUT_ACTIONS_SEPARATOR_Y + 2, th->separator);
     ui_components_actions_bar_text_draw(STL_DEFAULT, ALIGN_LEFT, VALIGN_TOP, "A: Start\nB: Back\n");

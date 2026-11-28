@@ -92,6 +92,9 @@ typedef struct {
     /** @brief In-game reset: L+R+Z+Start returns to the menu (experimental). */
     bool igr_enabled;
 
+    /** @brief UI language (see menu_language_t). */
+    int language;
+
 #ifdef FEATURE_AUTOLOAD_ROM_ENABLED
     /** @brief Enable the ability to bypass the menu and instantly load a ROM on power and reset button */
     bool rom_autoload_enabled;

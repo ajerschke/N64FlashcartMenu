@@ -12,6 +12,7 @@
 #include "../zip_entry_count.h"
 #include "utils/fs.h"
 #include "browser_carousel.h"
+#include "../i18n.h"
 #include "views.h"
 #include "../sound.h"
 
@@ -715,14 +716,14 @@ static void draw (menu_t *menu, surface_t *d) {
 
     if (menu->browser.entry) {
         switch (menu->browser.entry->type) {
-            case ENTRY_TYPE_DIR: action = "A: Enter"; break;
-            case ENTRY_TYPE_ROM: action = "A: Load"; break;
-            case ENTRY_TYPE_DISK: action = "A: Load"; break;
-            case ENTRY_TYPE_IMAGE: action = "A: Show"; break;
-            case ENTRY_TYPE_TEXT: action = "A: View"; break;
-            case ENTRY_TYPE_MUSIC: action = "A: Play"; break;
-            case ENTRY_TYPE_ARCHIVE: action = "A: Open"; break;
-            default: action = "A: Info"; break;
+            case ENTRY_TYPE_DIR: action = tr("A: Enter"); break;
+            case ENTRY_TYPE_ROM: action = tr("A: Load"); break;
+            case ENTRY_TYPE_DISK: action = tr("A: Load"); break;
+            case ENTRY_TYPE_IMAGE: action = tr("A: Show"); break;
+            case ENTRY_TYPE_TEXT: action = tr("A: View"); break;
+            case ENTRY_TYPE_MUSIC: action = tr("A: Play"); break;
+            case ENTRY_TYPE_ARCHIVE: action = tr("A: Open"); break;
+            default: action = tr("A: Info"); break;
         }
     }
 

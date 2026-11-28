@@ -58,6 +58,7 @@ SRCS = \
 	menu/disk_info.c \
 	menu/fonts.c \
 	menu/hdmi.c \
+	menu/i18n.c \
 	menu/id3_parser.c \
 	menu/jpeg_decoder.c \
 	menu/menu.c \

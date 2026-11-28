@@ -2,6 +2,7 @@
 #include "../sound.h"
 #include "../settings.h"
 #include "views.h"
+#include "../i18n.h"
 #include "../ui_components/constants.h"
 
 #ifdef BETA_SETTINGS
@@ -9,7 +10,7 @@
 #else
 #define SETTINGS_TAB_COUNT 4
 #endif
-#define SETTINGS_MAX_ROWS 8
+#define SETTINGS_MAX_ROWS 10
 #define SETTINGS_ENTRY_NAME_LENGTH 256
 
 static bool show_message_reset_settings = false;
@@ -32,6 +33,12 @@ static void set_loading_progress_bar_enabled_type (menu_t *menu, void *arg) {
 static void set_ui_theme_type (menu_t *menu, void *arg) {
     menu->settings.ui_theme = (int)(uintptr_t)(arg);
     ui_theme_set((ui_theme_id_t) menu->settings.ui_theme);
+    settings_save(&menu->settings);
+}
+
+static void set_language_type (menu_t *menu, void *arg) {
+    menu->settings.language = (int)(uintptr_t)(arg);
+    i18n_set_language((menu_language_t) menu->settings.language);
     settings_save(&menu->settings);
 }
 
@@ -240,6 +247,19 @@ static component_context_menu_t set_ui_theme_type_context_menu = {
         {.text = "Console Light", .action = set_ui_theme_type, .arg = (void *)(uintptr_t)(UI_THEME_CONSOLE_LIGHT) },
         {.text = "Console Dark", .action = set_ui_theme_type, .arg = (void *)(uintptr_t)(UI_THEME_CONSOLE_DARK) },
         {.text = "Showcase", .action = set_ui_theme_type, .arg = (void *)(uintptr_t)(UI_THEME_SHOWCASE) },
+        COMPONENT_CONTEXT_MENU_LIST_END,
+    }
+};
+
+static int get_language_current_selection (menu_t *menu) {
+    return (menu->settings.language == LANGUAGE_GERMAN) ? 1 : 0;
+}
+
+static component_context_menu_t set_language_type_context_menu = {
+    .get_default_selection = get_language_current_selection,
+    .list = {
+        {.text = "English", .action = set_language_type, .arg = (void *)(uintptr_t)(LANGUAGE_ENGLISH) },
+        {.text = "Deutsch", .action = set_language_type, .arg = (void *)(uintptr_t)(LANGUAGE_GERMAN) },
         COMPONENT_CONTEXT_MENU_LIST_END,
     }
 };
@@ -518,6 +538,7 @@ static const char *get_rom_autoload_value(menu_t *menu) {
 
 static const settings_row_t general_settings[] = {
     { "Theme", &set_ui_theme_type_context_menu, NULL, NULL, NULL },
+    { "Language", &set_language_type_context_menu, NULL, NULL, NULL },
     { "Screen Saver", &set_screensaver_type_context_menu, NULL, NULL,
       "Console themes: dims the screen after a while without input (protects plasma and OLED TVs)." },
     { "Animation Frame Rate", &set_animation_fps_type_context_menu, NULL, NULL,
@@ -603,12 +624,22 @@ static const char *setting_row_value(menu_t *menu, const settings_row_t *row) {
 static void populate_settings_list(menu_t *menu, const settings_tab_t *tab) {
     for (int i = 0; i < tab->row_count; i++) {
         const settings_row_t *row = &tab->rows[i];
+        // Pad by visible characters (UTF-8 aware) so translated labels stay aligned.
+        const char *label = tr(row->label);
+        int visible = 0;
+        for (const char *c = label; *c; c++) {
+            if (((unsigned char) *c & 0xC0) != 0x80) {
+                visible++;
+            }
+        }
+        int pad = (visible < 28) ? (28 - visible) : 0;
         snprintf(
             settings_entry_names[i],
             sizeof(settings_entry_names[i]),
-            "%-28s  %s",
-            row->label,
-            setting_row_value(menu, row)
+            "%s%*s  %s",
+            label,
+            pad, "",
+            tr(setting_row_value(menu, row))
         );
         settings_entries[i] = (entry_t) {
             .name = settings_entry_names[i],
@@ -797,19 +828,19 @@ static void draw (menu_t *menu, surface_t *d) {
                     "Change %s from %s to %s?\n\n"
                     "%s\n\n"
                     "A: Yes        B: No",
-                    row->label,
-                    row->choices->list[current_value].text,
-                    row->choices->list[pending_setting_choice].text,
-                    row->description
+                    tr(row->label),
+                    tr(row->choices->list[current_value].text),
+                    tr(row->choices->list[pending_setting_choice].text),
+                    tr(row->description)
                 );
             } else {
                 int current_value = row->choices->get_default_selection(menu);
                 ui_components_messagebox_draw(
                     "Change %s from %s to %s?\n\n"
                     "A: Yes        B: No",
-                    row->label,
-                    row->choices->list[current_value].text,
-                    row->choices->list[pending_setting_choice].text
+                    tr(row->label),
+                    tr(row->choices->list[current_value].text),
+                    tr(row->choices->list[pending_setting_choice].text)
                 );
             }
         }

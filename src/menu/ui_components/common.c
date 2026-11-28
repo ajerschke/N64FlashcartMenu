@@ -9,6 +9,7 @@
 #include "../ui_components.h"
 #include "../fonts.h"
 #include "constants.h"
+#include "../i18n.h"
 
 /**
  * @brief Draw a box with the specified color.
@@ -424,7 +425,7 @@ void ui_components_messagebox_draw (char *fmt, ...) {
 
     va_list va;
     va_start(va, fmt);
-    char *formatted = vasnprintf(buffer, &nbytes, fmt, va);
+    char *formatted = vasnprintf(buffer, &nbytes, tr(fmt), va);
     va_end(va);
 
     int paragraph_nbytes = nbytes;
@@ -467,7 +468,7 @@ void ui_components_main_text_draw (menu_font_type_t style, rdpq_align_t align, r
 
     va_list va;
     va_start(va, fmt);
-    char *formatted = vasnprintf(buffer, &nbytes, fmt, va);
+    char *formatted = vasnprintf(buffer, &nbytes, tr(fmt), va);
     va_end(va);
 
     rdpq_text_printn(
@@ -507,7 +508,7 @@ void ui_components_actions_bar_text_draw (menu_font_type_t style, rdpq_align_t a
 
     va_list va;
     va_start(va, fmt);
-    char *formatted = vasnprintf(buffer, &nbytes, fmt, va);
+    char *formatted = vasnprintf(buffer, &nbytes, tr(fmt), va);
     va_end(va);
 
     rdpq_text_printn(
@@ -568,7 +569,7 @@ void ui_components_tabs_draw(const char **text, int count, int selected, float w
         };
         for (int i = 0; i < count; i++) {
             parms.style_id = (i == selected) ? STL_DEFAULT : STL_GRAY;
-            rdpq_text_print(&parms, FNT_DEFAULT, x0 + width * i, OVERSCAN_HEIGHT, text[i]);
+            rdpq_text_print(&parms, FNT_DEFAULT, x0 + width * i, OVERSCAN_HEIGHT, tr(text[i]));
         }
         return;
     }
@@ -639,7 +640,7 @@ void ui_components_tabs_draw(const char **text, int count, int selected, float w
             FNT_DEFAULT,
             x,
             text_y,
-            text[i]
+            tr(text[i])
         );
         x += width;
     }

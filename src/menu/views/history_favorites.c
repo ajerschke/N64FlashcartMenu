@@ -5,6 +5,7 @@
 #include "../sound.h"
 #include "views.h"
 #include "browser_carousel.h"
+#include "../i18n.h"
 
 
 typedef enum {
@@ -135,8 +136,8 @@ static void draw_list_modern(menu_t *menu) {
     }
     if (shown == 0) {
         const char *empty = (tab_context == BOOKKEEPING_TAB_CONTEXT_FAVORITE)
-            ? "No favorites yet - press Z on a game to add it"
-            : "No games played yet";
+            ? tr("No favorites yet - press Z on a game to add it")
+            : tr("No games played yet");
         rdpq_text_print(&(rdpq_textparms_t) { .style_id = STL_GRAY, .width = VISIBLE_AREA_WIDTH, .height = 40, .align = ALIGN_CENTER, .valign = VALIGN_CENTER, .wrap = WRAP_WORD },
             FNT_DEFAULT, VISIBLE_AREA_X0, 190, empty);
     }

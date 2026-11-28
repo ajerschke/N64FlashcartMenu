@@ -27,6 +27,7 @@
 #include "utils/fs.h"
 #include "views/views.h"
 #include "ui_components/theme.h"
+#include "i18n.h"
 
 #define MENU_DIRECTORY              "/menu"
 #define MENU_SETTINGS_FILE          "config.ini"
@@ -128,6 +129,7 @@ static void menu_init (boot_params_t *boot_params) {
     fonts_init(path_get(path));
     path_pop(path);
 
+    i18n_set_language((menu_language_t) menu->settings.language);
     ui_theme_set_animation_fps(menu->settings.animation_fps);
     ui_theme_set((ui_theme_id_t) menu->settings.ui_theme);
 
