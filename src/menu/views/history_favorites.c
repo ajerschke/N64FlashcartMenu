@@ -4,6 +4,7 @@
 #include "../ui_components/constants.h"
 #include "../sound.h"
 #include "views.h"
+#include "browser_carousel.h"
 
 
 typedef enum {
@@ -109,7 +110,43 @@ static void process(menu_t *menu) {
     }
 }
 
+static void draw_list_modern(menu_t *menu) {
+    // Clean names, no empty numbered rows, themed highlight.
+    int row_h = 19 * 2;
+    int y0 = VISIBLE_AREA_Y0 + TEXT_MARGIN_VERTICAL + TAB_HEIGHT + TEXT_OFFSET_VERTICAL;
+    int shown = 0;
+    for (uint16_t i = 0; i < item_max; i++) {
+        if (!path_has_value(item_list[i].primary_path) || item_list[i].bookkeeping_type == BOOKKEEPING_TYPE_EMPTY) {
+            continue;
+        }
+        shown++;
+        int y = y0 + i * row_h;
+        if (i == selected_item) {
+            ui_components_highlight_draw(VISIBLE_AREA_X0 + 6, y - 2, VISIBLE_AREA_X1 - 6, y + row_h - 4);
+        }
+        char name[160], region[16];
+        browser_carousel_clean_name(path_last_get(item_list[i].primary_path), false, name, sizeof(name), region, sizeof(region));
+        rdpq_text_printn(&(rdpq_textparms_t) { .style_id = STL_DEFAULT, .width = 440, .height = 20, .wrap = WRAP_ELLIPSES },
+            FNT_DEFAULT, VISIBLE_AREA_X0 + TEXT_MARGIN_HORIZONTAL + 6, y + 8, name, strlen(name));
+        if (region[0]) {
+            rdpq_text_printn(&(rdpq_textparms_t) { .style_id = STL_GRAY, .width = VISIBLE_AREA_WIDTH - 40, .height = 20, .align = ALIGN_RIGHT, .wrap = WRAP_NONE },
+                FNT_DEFAULT, VISIBLE_AREA_X0 + 14, y + 8, region, strlen(region));
+        }
+    }
+    if (shown == 0) {
+        const char *empty = (tab_context == BOOKKEEPING_TAB_CONTEXT_FAVORITE)
+            ? "No favorites yet - press Z on a game to add it"
+            : "No games played yet";
+        rdpq_text_print(&(rdpq_textparms_t) { .style_id = STL_GRAY, .width = VISIBLE_AREA_WIDTH, .height = 40, .align = ALIGN_CENTER, .valign = VALIGN_CENTER, .wrap = WRAP_WORD },
+            FNT_DEFAULT, VISIBLE_AREA_X0, 190, empty);
+    }
+}
+
 static void draw_list(menu_t *menu, surface_t *display) {
+    if (ui_theme()->modern) {
+        draw_list_modern(menu);
+        return;
+    }
     if(selected_item != -1) {
         float highlight_y = VISIBLE_AREA_Y0 + TEXT_MARGIN_VERTICAL + TAB_HEIGHT +  TEXT_OFFSET_VERTICAL + (selected_item * 19 * 2);
 

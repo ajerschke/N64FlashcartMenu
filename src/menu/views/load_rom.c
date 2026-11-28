@@ -944,7 +944,7 @@ static void draw_console_details (menu_t *menu) {
 
     // Description under the cover.
     const char *description = format_rom_description(menu);
-    if (description && description[0]) {
+    if (description && description[0] && strcmp(description, "No description available.") != 0) {
         rdpq_text_printn(&(rdpq_textparms_t) { .style_id = STL_GRAY, .width = DISPLAY_WIDTH - 80, .height = 54, .wrap = WRAP_WORD },
             FNT_DEFAULT, 40, 276, description, strlen(description));
     }
