@@ -93,6 +93,102 @@ char *cart_load_convert_error_message (cart_load_err_t err) {
     }
 }
 
+#define SAVE_BACKUP_DIRECTORY_NAME  "backups"
+#define SAVE_BACKUP_COUNT           (5)
+#define SAVE_BACKUP_MAX_SIZE        (256 * 1024)
+
+static uint8_t *read_whole_file (const char *file, size_t *size) {
+    FILE *f = fopen(file, "rb");
+    if (!f) {
+        return NULL;
+    }
+    fseek(f, 0, SEEK_END);
+    long len = ftell(f);
+    fseek(f, 0, SEEK_SET);
+    if (len <= 0 || len > SAVE_BACKUP_MAX_SIZE) {
+        fclose(f);
+        return NULL;
+    }
+    uint8_t *data = malloc(len);
+    if (data && fread(data, 1, len, f) != (size_t) len) {
+        free(data);
+        data = NULL;
+    }
+    fclose(f);
+    *size = (size_t) len;
+    return data;
+}
+
+static bool write_whole_file (const char *file, const uint8_t *data, size_t size) {
+    FILE *f = fopen(file, "wb");
+    if (!f) {
+        return false;
+    }
+    bool ok = fwrite(data, 1, size, f) == size;
+    fclose(f);
+    return ok;
+}
+
+static void backup_path (path_t *save_path, int n, char *out, size_t out_size) {
+    // <save dir>/backups/<name> (backup n).sav
+    path_t *dir = path_clone(save_path);
+    char *name = strdup(path_last_get(save_path));
+    char *dot = strrchr(name, '.');
+    if (dot) {
+        *dot = '\0';
+    }
+    path_pop(dir);
+    snprintf(out, out_size, "%s/%s/%s (backup %d).sav", path_get(dir), SAVE_BACKUP_DIRECTORY_NAME, name, n);
+    free(name);
+    path_free(dir);
+}
+
+/**
+ * @brief Keep the last few versions of a save file before a game starts.
+ *
+ * Backups rotate from "(backup 1)" (newest) to "(backup 5)" (oldest). Nothing is written
+ * when the save is unchanged since the newest backup. Failures are ignored on purpose:
+ * a backup problem must never stop a game from starting.
+ */
+static void backup_save_file (path_t *save_path) {
+    size_t size = 0;
+    uint8_t *current = read_whole_file(path_get(save_path), &size);
+    if (!current) {
+        return;
+    }
+
+    char file[512];
+    backup_path(save_path, 1, file, sizeof(file));
+    size_t newest_size = 0;
+    uint8_t *newest = read_whole_file(file, &newest_size);
+    bool unchanged = newest && newest_size == size && memcmp(newest, current, size) == 0;
+    free(newest);
+    if (unchanged) {
+        free(current);
+        return;
+    }
+
+    path_t *dir = path_clone(save_path);
+    path_pop(dir);
+    path_push(dir, SAVE_BACKUP_DIRECTORY_NAME);
+    directory_create(path_get(dir));
+    path_free(dir);
+
+    for (int n = SAVE_BACKUP_COUNT - 1; n >= 1; n--) {
+        char from[512], to[512];
+        backup_path(save_path, n, from, sizeof(from));
+        backup_path(save_path, n + 1, to, sizeof(to));
+        size_t older_size = 0;
+        uint8_t *older = read_whole_file(from, &older_size);
+        if (older) {
+            write_whole_file(to, older, older_size);
+            free(older);
+        }
+    }
+    write_whole_file(file, current, size);
+    free(current);
+}
+
 /**
  * @brief Load an N64 ROM and its save file.
  * 
@@ -123,6 +219,10 @@ cart_load_err_t cart_load_n64_rom_and_save (menu_t *menu, flashcart_progress_cal
 
     if (save_progress && save_type != FLASHCART_SAVE_TYPE_NONE && !file_exists(path_get(path))) {
         save_progress(1.0f);
+    }
+
+    if (menu->settings.save_backups_enabled && save_type != FLASHCART_SAVE_TYPE_NONE && file_exists(path_get(path))) {
+        backup_save_file(path);
     }
 
     menu->flashcart_err = flashcart_load_save(path_get(path), save_type);
@@ -360,6 +460,10 @@ cart_load_err_t cart_load_emulator (menu_t *menu, cart_load_emu_type_t emu_type,
             return CART_LOAD_ERR_CREATE_SAVES_SUBDIR_FAIL;
         }
         path_push_subdir(path, SAVE_DIRECTORY_NAME);
+    }
+
+    if (menu->settings.save_backups_enabled && save_type != FLASHCART_SAVE_TYPE_NONE && file_exists(path_get(path))) {
+        backup_save_file(path);
     }
 
     menu->flashcart_err = flashcart_load_save(path_get(path), save_type);

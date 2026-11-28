@@ -35,6 +35,11 @@ static void set_ui_theme_type (menu_t *menu, void *arg) {
     settings_save(&menu->settings);
 }
 
+static void set_save_backups_type (menu_t *menu, void *arg) {
+    menu->settings.save_backups_enabled = (bool)(uintptr_t)(arg);
+    settings_save(&menu->settings);
+}
+
 static void set_animation_fps_type (menu_t *menu, void *arg) {
     menu->settings.animation_fps = (int)(uintptr_t)(arg);
     ui_theme_set_animation_fps(menu->settings.animation_fps);
@@ -224,6 +229,19 @@ static component_context_menu_t set_ui_theme_type_context_menu = {
         {.text = "Liquid Glass", .action = set_ui_theme_type, .arg = (void *)(uintptr_t)(UI_THEME_GLASS) },
         {.text = "Console Light", .action = set_ui_theme_type, .arg = (void *)(uintptr_t)(UI_THEME_CONSOLE_LIGHT) },
         {.text = "Console Dark", .action = set_ui_theme_type, .arg = (void *)(uintptr_t)(UI_THEME_CONSOLE_DARK) },
+        COMPONENT_CONTEXT_MENU_LIST_END,
+    }
+};
+
+static int get_save_backups_current_selection (menu_t *menu) {
+    return menu->settings.save_backups_enabled ? 0 : 1;
+}
+
+static component_context_menu_t set_save_backups_type_context_menu = {
+    .get_default_selection = get_save_backups_current_selection,
+    .list = {
+        {.text = "On", .action = set_save_backups_type, .arg = (void *)(uintptr_t)(true) },
+        {.text = "Off", .action = set_save_backups_type, .arg = (void *)(uintptr_t)(false) },
         COMPONENT_CONTEXT_MENU_LIST_END,
     }
 };
@@ -462,6 +480,8 @@ static const settings_row_t general_settings[] = {
       "Applies to the Console themes. Use 30 fps if fast motion looks combed on your TV." },
     { "Default Directory", NULL, get_default_directory_value, NULL, NULL },
     { "Use Saves Folder", &set_use_saves_folder_type_context_menu, NULL, NULL, NULL },
+    { "Save Backups", &set_save_backups_type_context_menu, NULL, NULL,
+      "Keeps the last 5 versions of each save in the backups folder next to your saves." },
     { "Wrap File List", &set_wrap_file_list_scrolling_context_menu, NULL, NULL, NULL },
     { "Show Full ROM Descriptions", &set_show_full_rom_descriptions_context_menu, NULL, NULL, NULL },
 };

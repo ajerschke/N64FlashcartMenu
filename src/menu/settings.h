@@ -83,6 +83,9 @@ typedef struct {
     /** @brief Frame rate for the animated console themes (30 or 60). */
     int animation_fps;
 
+    /** @brief Keep the last versions of a save file before a game starts. */
+    bool save_backups_enabled;
+
 #ifdef FEATURE_AUTOLOAD_ROM_ENABLED
     /** @brief Enable the ability to bypass the menu and instantly load a ROM on power and reset button */
     bool rom_autoload_enabled;
