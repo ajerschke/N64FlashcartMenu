@@ -79,6 +79,9 @@ static bool picker_open = false;    // version picker for a group
 static int picker_selected = 0;
 static spring_t picker_anim;
 
+static char jump_letter = 0;        // letter shown while jumping with the C buttons
+static float jump_time = 0.0f;
+
 static char toast_text[64];
 static float toast_time = 0.0f;
 
@@ -892,6 +895,51 @@ static void version_label (const entry_t *entry, char *out, size_t size) {
     }
 }
 
+static char group_letter (menu_t *menu, int g) {
+    char name[160];
+    entry_t *e = group_entry(menu, g);
+    browser_carousel_clean_name(e->name, e->type == ENTRY_TYPE_DIR, name, sizeof(name), NULL, 0);
+    for (const char *c = name; *c; c++) {
+        if ((*c >= 'a' && *c <= 'z') || (*c >= 'A' && *c <= 'Z')) {
+            return (*c >= 'a') ? (*c - 'a' + 'A') : *c;
+        }
+        if (*c >= '0' && *c <= '9') {
+            return '#';
+        }
+    }
+    return '#';
+}
+
+static int letter_jump_target (menu_t *menu, int g, bool forward) {
+    // Forward: first group with the next initial letter.
+    // Backward: first group of the current letter, or of the previous letter if already there.
+    char cur = group_letter(menu, g);
+    if (forward) {
+        for (int i = g + 1; i < group_total; i++) {
+            if (group_letter(menu, i) != cur) {
+                return i;
+            }
+        }
+        return g;
+    }
+    int i = g;
+    while (i > 0 && group_letter(menu, i - 1) == cur) {
+        i--;
+    }
+    if (i != g) {
+        return i;
+    }
+    if (i == 0) {
+        return 0;
+    }
+    char prev = group_letter(menu, i - 1);
+    i--;
+    while (i > 0 && group_letter(menu, i - 1) == prev) {
+        i--;
+    }
+    return i;
+}
+
 static void select_group (menu_t *menu, int g) {
     menu->browser.selected = group_first[g];
     menu->browser.entry = &menu->browser.list[group_first[g]];
@@ -1032,9 +1080,16 @@ bool browser_carousel_process (menu_t *menu) {
         if (allow) {
             last_move_ticks = now;
             int g = current_group(menu);
-            int step = menu->actions.go_fast ? 10 : 1;
-            int ng = g + (right ? step : -step);
-            if (menu->settings.wrap_file_list_scrolling && !menu->actions.go_fast) {
+            int ng = g + (right ? 1 : -1);
+            if (menu->actions.go_fast) {
+                // C-left / C-right jump between initial letters.
+                ng = letter_jump_target(menu, g, right);
+                jump_letter = group_letter(menu, ng);
+                jump_time = 0.9f;
+                if (ng == g) {
+                    pending_bump = right ? 1 : -1;
+                }
+            } else if (menu->settings.wrap_file_list_scrolling) {
                 ng = (ng % group_total + group_total) % group_total;
             } else {
                 if (ng < 0) {
@@ -1110,6 +1165,22 @@ static void draw_picker (menu_t *menu) {
 
     rdpq_text_print(&(rdpq_textparms_t) { .style_id = STL_GRAY, .width = x1 - x0 - 48, .height = 22, .align = ALIGN_RIGHT, .wrap = WRAP_NONE },
         FNT_DEFAULT, x0 + 24, y1 - 34, "A: Start    B: Back    ▲▼: Choose");
+}
+
+static void draw_jump_letter (void) {
+    if (jump_time <= 0.0f) {
+        return;
+    }
+    jump_time -= frame_dt;
+    const ui_theme_t *th = ui_theme();
+    float k = jump_time > 0.2f ? 1.0f : jump_time / 0.2f;
+    int s = (int) (56.0f * (0.8f + 0.2f * k));
+    int cx = DISPLAY_WIDTH / 2, cy = ROW_CENTER_Y;
+    ui_components_rounded_box_draw(cx - s / 2 - 2, cy - s / 2 + 3, cx + s / 2 + 2, cy + s / 2 + 5, 16, RGBA32(0x00, 0x00, 0x00, 0x40));
+    ui_components_rounded_box_draw(cx - s / 2, cy - s / 2, cx + s / 2, cy + s / 2, 16, th->progressbar_done);
+    char text[2] = { jump_letter, 0 };
+    rdpq_text_print(&(rdpq_textparms_t) { .style_id = STL_WHITE, .width = s, .height = s, .align = ALIGN_CENTER, .valign = VALIGN_CENTER, .wrap = WRAP_NONE },
+        FNT_DEFAULT, cx - s / 2, cy - s / 2, text);
 }
 
 static void draw_toast (void) {
@@ -1357,12 +1428,13 @@ void browser_carousel_draw (menu_t *menu) {
         "%s\n^%02XB: Back^00", action,
         (focus_shortcuts || !path_is_root(menu->browser.directory)) ? STL_DEFAULT : STL_GRAY);
     ui_components_actions_bar_text_draw(STL_DEFAULT, ALIGN_CENTER, VALIGN_TOP,
-        focus_shortcuts ? "◀ ▶ Shortcuts\n▲ Games" : "◀ ▶ Browse  C: Fast\n▼ Shortcuts");
+        focus_shortcuts ? "◀ ▶ Shortcuts\n▲ Games" : "◀ ▶ Browse  C◀▶: A-Z\n▼ Shortcuts");
     ui_components_actions_bar_text_draw(STL_DEFAULT, ALIGN_RIGHT, VALIGN_TOP,
         "Start: Menu\nR: Options  Z: Favorite");
 
     if (picker_open && tiles) {
         draw_picker(menu);
     }
+    draw_jump_letter();
     draw_toast();
 }
