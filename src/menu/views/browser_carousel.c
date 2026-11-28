@@ -44,6 +44,7 @@ typedef struct {
     bool art_tried;
     char code[4];
     char title[21];
+    float fade;
     component_boxart_t *art;
 } tile_info_t;
 
@@ -60,10 +61,48 @@ static entry_t *tiles_list = NULL;
 static char *tiles_directory = NULL;
 static int loading_index = -1;
 
-static float anim_selected = -1.0f;
-static float anim_first = -1.0f;
+/* Damped springs drive every motion; they are integrated in real time, so the
+ * animation speed does not depend on the frame rate. */
+typedef struct {
+    float x;
+    float v;
+} spring_t;
+
+static bool anim_valid = false;
+static spring_t spring_first;       // first visible slot (in tiles)
+static spring_t spring_selected;    // focused tile (in tiles), drives the zoom
+static spring_t spring_ring;        // focus ring pop (pixels of extra padding)
+static spring_t spring_title;       // title slide (pixels)
+static spring_t spring_bump;        // rubber band at the ends of the row (pixels)
+static spring_t spring_shortcut;    // shortcut ring pop (pixels)
+static float focus_flash = 0.0f;    // brief brightening of the focus ring
+static float frame_dt = 1.0f / 60.0f;
+static uint64_t last_frame_ticks = 0;
+static int last_selected = -1;
+static int last_shortcut = -1;
+static int pending_bump = 0;
+
+static uint64_t last_action_ticks = 0;
+static uint64_t last_move_ticks = 0;
+static uint64_t hold_start_ticks = 0;
+
 static bool focus_shortcuts = false;
 static int shortcut_selected = 0;
+
+static void spring_step (spring_t *s, float target, float stiffness, float damping_ratio, float dt) {
+    float c = 2.0f * damping_ratio * sqrtf(stiffness);
+    while (dt > 0.0f) {
+        float h = (dt > (1.0f / 240.0f)) ? (1.0f / 240.0f) : dt;
+        float a = stiffness * (target - s->x) - c * s->v;
+        s->v += a * h;
+        s->x += s->v * h;
+        dt -= h;
+    }
+}
+
+static float seconds_between (uint64_t from, uint64_t to) {
+    return (float) (to - from) / (float) TICKS_PER_SECOND;
+}
 
 
 /* ---------- small drawing helpers ---------- */
@@ -160,6 +199,7 @@ static void tile_free_art (int i) {
         tiles[i].art = NULL;
     }
     tiles[i].art_tried = false;
+    tiles[i].fade = 0.0f;
     if (loading_index == i) {
         loading_index = -1;
     }
@@ -188,8 +228,7 @@ static void cache_sync (menu_t *menu) {
         return;
     }
     cache_flush();
-    anim_selected = -1.0f;
-    anim_first = -1.0f;
+    anim_valid = false;
     if (menu->browser.entries <= 0) {
         return;
     }
@@ -352,13 +391,20 @@ static void draw_folder_glyph (int cx, int cy, int s) {
     ui_components_rounded_box_draw(cx - w / 2, cy - h / 2, cx + w / 2, cy + h / 2, 4, c);
 }
 
-void browser_carousel_cover_draw (const char *name, int type, surface_t *img, int x, int y, int w, int hgt, int r) {
+static void draw_generated_tile (const char *name, int type, int x, int y, int w, int hgt, int r);
+
+static void cover_draw_alpha (const char *name, int type, surface_t *img, int x, int y, int w, int hgt, int r, float alpha) {
     const ui_theme_t *th = ui_theme();
 
     // Soft shadow under the tile.
     ui_components_rounded_box_draw(x + 1, y + 3, x + w + 1, y + hgt + 4, r, RGBA32(0x00, 0x00, 0x00, 0x28));
 
-    if (img && img->width > 0 && img->height > 0) {
+    bool has_image = img && img->width > 0 && img->height > 0;
+    if (!has_image || alpha < 1.0f) {
+        draw_generated_tile(name, type, x, y, w, hgt, r);
+    }
+
+    if (has_image && alpha > 0.0f) {
         int iw = img->width;
         int ih = img->height;
         // Cover-fill the tile, cropping the centre of the image.
@@ -368,6 +414,12 @@ void browser_carousel_cover_draw (const char *name, int type, surface_t *img, in
         rdpq_mode_push();
             rdpq_set_mode_standard();
             rdpq_mode_filter(FILTER_BILINEAR);
+            if (alpha < 1.0f) {
+                // Fade the cover in over the generated tile.
+                rdpq_mode_combiner(RDPQ_COMBINER_TEX_FLAT);
+                rdpq_mode_blender(RDPQ_BLENDER_MULTIPLY);
+                rdpq_set_prim_color(RGBA32(0xFF, 0xFF, 0xFF, (uint8_t) (alpha * 255.0f)));
+            }
             rdpq_tex_blit(img, x, y, &(rdpq_blitparms_t) {
                 .s0 = (iw - cw) / 2,
                 .t0 = (ih - ch) / 2,
@@ -379,9 +431,14 @@ void browser_carousel_cover_draw (const char *name, int type, surface_t *img, in
             });
         rdpq_mode_pop();
         mask_corners(x, y, x + w, y + hgt, r, th->background_empty);
-        return;
     }
+}
 
+void browser_carousel_cover_draw (const char *name, int type, surface_t *img, int x, int y, int w, int hgt, int r) {
+    cover_draw_alpha(name, type, img, x, y, w, hgt, r, 1.0f);
+}
+
+static void draw_generated_tile (const char *name, int type, int x, int y, int w, int hgt, int r) {
     bool dir = (type == ENTRY_TYPE_DIR);
     color_t base = tile_color(name, dir);
     ui_components_rounded_box_draw_gradient(x, y, x + w, y + hgt, r, base, darken(base, 0.62f), y + hgt);
@@ -409,29 +466,43 @@ void browser_carousel_cover_draw (const char *name, int type, surface_t *img, in
     );
 }
 
+static color_t ring_color (void) {
+    color_t c = ui_theme_focus_color();
+    float k = focus_flash * 0.65f;
+    return RGBA32(
+        (uint8_t) (c.r + (0xFF - c.r) * k),
+        (uint8_t) (c.g + (0xFF - c.g) * k),
+        (uint8_t) (c.b + (0xFF - c.b) * k),
+        0xFF
+    );
+}
+
 static void draw_tile (menu_t *menu, int i, int x, int y, int size, bool focused) {
     entry_t *entry = &menu->browser.list[i];
     tile_info_t *t = tiles ? &tiles[i] : NULL;
     int hgt = TILE_H(size);
     int r = 12;
     surface_t *img = (t && t->art && !t->art->loading) ? t->art->image : NULL;
+    float alpha = 1.0f;
+    if (t) {
+        if (img) {
+            t->fade += frame_dt * 4.0f;
+            if (t->fade > 1.0f) t->fade = 1.0f;
+            alpha = t->fade;
+        } else {
+            t->fade = 0.0f;
+        }
+    }
 
     char name[128];
     display_name(entry, name, sizeof(name));
-    browser_carousel_cover_draw(name, entry->type, img, x, y, size, hgt, r);
+    cover_draw_alpha(name, entry->type, img, x, y, size, hgt, r, alpha);
 
     if (focused) {
-        ui_components_rounded_outline_draw(x - 6, y - 6, x + size + 6, y + hgt + 6, r + 6, 3, ui_theme_focus_color());
+        int pad = 6 + (int) roundf(spring_ring.x);
+        if (pad < 3) pad = 3;
+        ui_components_rounded_outline_draw(x - pad, y - pad, x + size + pad, y + hgt + pad, r + pad, 3, ring_color());
     }
-}
-
-
-static float ease_units (float current, float target) {
-    float diff = target - current;
-    if (fabsf(diff) < 0.004f) {
-        return target;
-    }
-    return current + diff * 0.3f;
 }
 
 
@@ -490,6 +561,36 @@ bool browser_carousel_process (menu_t *menu) {
 
     bool left = menu->actions.go_left;
     bool right = menu->actions.go_right;
+
+    if (left || right) {
+        // Comfortable hold-to-scroll speed independent of the frame rate:
+        // first repeat after 0.35 s, then ~9 tiles/s, ~16 tiles/s after holding for a while.
+        uint64_t now = get_ticks();
+        bool fresh = seconds_between(last_action_ticks, now) > 0.3f;
+        last_action_ticks = now;
+        bool allow;
+        if (fresh) {
+            hold_start_ticks = now;
+            allow = true;
+        } else {
+            float held = seconds_between(hold_start_ticks, now);
+            float interval = (held > 1.5f) ? 0.06f : 0.11f;
+            allow = (held > 0.35f) && (seconds_between(last_move_ticks, now) >= interval);
+        }
+        if (allow) {
+            last_move_ticks = now;
+            int entries = menu->browser.entries;
+            int sel = menu->browser.selected;
+            if (!menu->settings.wrap_file_list_scrolling && !menu->actions.go_fast) {
+                if (left && sel <= 0) pending_bump = -1;
+                if (right && sel >= entries - 1) pending_bump = 1;
+            }
+        } else {
+            left = false;
+            right = false;
+        }
+    }
+
     menu->actions.go_up = left;
     menu->actions.go_down = right;
     menu->actions.go_left = false;
@@ -501,6 +602,12 @@ void browser_carousel_draw (menu_t *menu) {
     const ui_theme_t *th = ui_theme();
     cache_sync(menu);
     cache_update(menu);
+
+    uint64_t now = get_ticks();
+    frame_dt = last_frame_ticks ? seconds_between(last_frame_ticks, now) : (1.0f / 60.0f);
+    if (frame_dt > 0.05f) frame_dt = 0.05f;     // e.g. after returning from another screen
+    if (frame_dt < 0.0f) frame_dt = 0.0f;
+    last_frame_ticks = now;
 
     int entries = menu->browser.entries;
     int sel = menu->browser.selected;
@@ -534,10 +641,38 @@ void browser_carousel_draw (menu_t *menu) {
         float first_max = (float) (entries - visible);
         if (first_target > first_max) first_target = first_max;
         if (first_target < 0.0f) first_target = 0.0f;
-        if (anim_first < 0.0f || fabsf(anim_first - first_target) > 8.0f) anim_first = first_target;
-        if (anim_selected < 0.0f || fabsf(anim_selected - sel) > 8.0f) anim_selected = sel;
-        anim_first = ease_units(anim_first, first_target);
-        anim_selected = ease_units(anim_selected, (float) sel);
+        if (!anim_valid || fabsf(spring_first.x - first_target) > 8.0f || fabsf(spring_selected.x - sel) > 8.0f) {
+            spring_first = (spring_t) { first_target, 0.0f };
+            spring_selected = (spring_t) { (float) sel, 0.0f };
+            spring_ring = (spring_t) { 0.0f, 0.0f };
+            spring_title = (spring_t) { 0.0f, 0.0f };
+            spring_bump = (spring_t) { 0.0f, 0.0f };
+            last_selected = sel;
+            anim_valid = true;
+        }
+        if (sel != last_selected) {
+            int dir = (sel > last_selected) ? 1 : -1;
+            spring_ring.x = 9.0f;
+            spring_ring.v = 0.0f;
+            spring_title.x = 26.0f * dir;
+            spring_title.v = 0.0f;
+            focus_flash = 1.0f;
+            last_selected = sel;
+        }
+        if (pending_bump != 0) {
+            spring_bump.v += -420.0f * pending_bump;
+            pending_bump = 0;
+        }
+        spring_step(&spring_first, first_target, 210.0f, 0.82f, frame_dt);
+        spring_step(&spring_selected, (float) sel, 260.0f, 0.68f, frame_dt);
+        spring_step(&spring_ring, 0.0f, 300.0f, 0.42f, frame_dt);
+        spring_step(&spring_title, 0.0f, 260.0f, 0.85f, frame_dt);
+        spring_step(&spring_bump, 0.0f, 320.0f, 0.5f, frame_dt);
+        focus_flash -= frame_dt * 3.0f;
+        if (focus_flash < 0.0f) focus_flash = 0.0f;
+        float anim_first = spring_first.x;
+        float anim_selected = spring_selected.x;
+        float bump = spring_bump.x;
 
         int start = (int) floorf(anim_first) - 1;
         if (start < 0) start = 0;
@@ -545,33 +680,36 @@ void browser_carousel_draw (menu_t *menu) {
         if (end > entries) end = entries;
 
         int focused_x = ROW_X0;
+        int focused_y = ROW_CENTER_Y - TILE_H(TILE_FOCUSED) / 2;
         int focused_size = TILE_FOCUSED;
         for (int i = start; i < end; i++) {
-            float slot_x = ROW_X0 + ((float) i - anim_first) * TILE_PITCH;
+            float slot_x = ROW_X0 + ((float) i - anim_first) * TILE_PITCH + bump;
             float near = 1.0f - fabsf((float) i - anim_selected);
             if (near < 0.0f) near = 0.0f;
             int size = (int) (TILE_BASE + (TILE_FOCUSED - TILE_BASE) * near);
             int x = (int) (slot_x + (TILE_BASE - size) / 2.0f);
-            int y = ROW_CENTER_Y - TILE_H(size) / 2;
+            int y = ROW_CENTER_Y - TILE_H(size) / 2 - (int) roundf(4.0f * near);
             if (x > DISPLAY_WIDTH || x + size < 0) {
                 continue;
             }
             if (i == sel) {
                 focused_x = x;
+                focused_y = y;
                 focused_size = size;
                 continue; // draw last so it sits on top
             }
             draw_tile(menu, i, x, y, size, false);
         }
         if (sel >= 0 && sel < entries) {
-            draw_tile(menu, sel, focused_x, ROW_CENTER_Y - TILE_H(focused_size) / 2, focused_size, !focus_shortcuts);
+            draw_tile(menu, sel, focused_x, focused_y, focused_size, !focus_shortcuts);
         }
 
         // Title of the focused entry above the row.
         char name[160];
         display_name(&menu->browser.list[sel], name, sizeof(name));
-        int title_x = focused_x;
+        int title_x = focused_x + (int) roundf(spring_title.x);
         if (title_x < ROW_X0) title_x = ROW_X0;
+        if (title_x > DISPLAY_WIDTH - ROW_X0 - 40) title_x = DISPLAY_WIDTH - ROW_X0 - 40;
         rdpq_text_printn(
             &(rdpq_textparms_t) { .style_id = STL_BLUE, .width = DISPLAY_WIDTH - ROW_X0 - title_x, .height = 20, .wrap = WRAP_ELLIPSES },
             FNT_DEFAULT, title_x, TITLE_Y, name, strlen(name)
@@ -605,6 +743,14 @@ void browser_carousel_draw (menu_t *menu) {
     }
 
     // Round shortcut buttons.
+    if (shortcut_selected != last_shortcut || !focus_shortcuts) {
+        if (focus_shortcuts) {
+            spring_shortcut.x = 8.0f;
+            spring_shortcut.v = 0.0f;
+        }
+        last_shortcut = focus_shortcuts ? shortcut_selected : -1;
+    }
+    spring_step(&spring_shortcut, 0.0f, 300.0f, 0.42f, frame_dt);
     int total = SHORTCUT_COUNT * SHORTCUT_SIZE + (SHORTCUT_COUNT - 1) * SHORTCUT_GAP;
     int bx = (DISPLAY_WIDTH - total) / 2;
     for (int i = 0; i < SHORTCUT_COUNT; i++) {
@@ -616,7 +762,8 @@ void browser_carousel_draw (menu_t *menu) {
         ui_components_rounded_box_draw(x0 - grow, y0 - grow, x0 + SHORTCUT_SIZE + grow, y0 + SHORTCUT_SIZE + grow, SHORTCUT_SIZE / 2 + grow, th->panel_top);
         shortcuts[i].icon(x0 + SHORTCUT_SIZE / 2, y0 + SHORTCUT_SIZE / 2, shortcuts[i].color);
         if (f) {
-            ui_components_rounded_outline_draw(x0 - 8, y0 - 8, x0 + SHORTCUT_SIZE + 8, y0 + SHORTCUT_SIZE + 8, SHORTCUT_SIZE / 2 + 8, 3, ui_theme_focus_color());
+            int pad = 8 + (int) roundf(spring_shortcut.x);
+            ui_components_rounded_outline_draw(x0 - pad, y0 - pad, x0 + SHORTCUT_SIZE + pad, y0 + SHORTCUT_SIZE + pad, SHORTCUT_SIZE / 2 + pad, 3, ui_theme_focus_color());
             rdpq_text_print(
                 &(rdpq_textparms_t) { .style_id = STL_DEFAULT, .width = 200, .height = 20, .align = ALIGN_CENTER, .wrap = WRAP_NONE },
                 FNT_DEFAULT, x0 + SHORTCUT_SIZE / 2 - 100, y0 + SHORTCUT_SIZE + 12, shortcuts[i].label

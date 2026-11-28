@@ -188,6 +188,8 @@ void ui_theme_set(ui_theme_id_t id) {
         id = UI_THEME_CLASSIC;
     }
     current = &themes[id];
+    // The console themes animate a lot; give them the full 60 fps.
+    display_set_fps_limit(current->pulsing_focus ? 60.0f : 30.0f);
     fonts_apply_theme(current->text, current->text_outline);
 }
 
@@ -201,7 +203,10 @@ color_t ui_theme_focus_color(void) {
         return c;
     }
     // Pulse between the focus color and a lighter tint, ~1.3 s period at 60 fps.
-    float t = 0.5f - 0.5f * cosf((frame_counter % 80) * (2.0f * (float)M_PI / 80.0f));
+    // Time based, so the pulse speed does not depend on the frame rate (1.4 s period).
+    const uint64_t period = (uint64_t) (TICKS_PER_SECOND * 1.4);
+    float phase = (float) (get_ticks() % period) / (float) period;
+    float t = 0.5f - 0.5f * cosf(phase * 2.0f * (float) M_PI);
     float k = t * 0.55f;
     color_t tint = (current->id == UI_THEME_CONSOLE_LIGHT) ? RGBA32(0xFF, 0xFF, 0xFF, 0xFF) : RGBA32(0xC8, 0xE0, 0xFF, 0xFF);
     return RGBA32(
