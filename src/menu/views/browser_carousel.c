@@ -13,6 +13,7 @@
 #include <libdragon.h>
 
 #include "browser_carousel.h"
+#include "../bookkeeping.h"
 #include "../fonts.h"
 #include "../path.h"
 #include "../rom_info.h"
@@ -55,18 +56,34 @@ typedef struct {
     void (*icon)(int cx, int cy, color_t color);
 } shortcut_t;
 
+typedef struct {
+    float x;
+    float v;
+} spring_t;
+
+/* Entries that only differ by their tags ("(Europe)", "(USA)", "(Rev 1)" ...) and sit next to
+ * each other in the sorted list form one group and are shown as a single tile. */
+static int *group_first = NULL;     // first entry index of each group
+static int *group_count = NULL;     // number of entries in each group
+static int *entry_group = NULL;     // group index of each entry
+static int group_total = 0;
+
+static bool picker_open = false;    // version picker for a group
+static int picker_selected = 0;
+static spring_t picker_anim;
+
+static char toast_text[64];
+static float toast_time = 0.0f;
+
 static tile_info_t *tiles = NULL;
-static int tiles_count = 0;
+static int tiles_count = 0;      // one tile per group
+static int tiles_entries = 0;    // browser entries the groups were built from
 static entry_t *tiles_list = NULL;
 static char *tiles_directory = NULL;
 static int loading_index = -1;
 
 /* Damped springs drive every motion; they are integrated in real time, so the
  * animation speed does not depend on the frame rate. */
-typedef struct {
-    float x;
-    float v;
-} spring_t;
 
 static bool anim_valid = false;
 static spring_t spring_first;       // first visible slot (in tiles)
@@ -130,6 +147,23 @@ static void icon_clock (int cx, int cy, color_t c) {
     ui_components_rounded_outline_draw(cx - 11, cy - 11, cx + 11, cy + 11, 11, 2, c);
     ui_components_box_draw(cx - 1, cy - 7, cx + 1, cy + 1, c);
     ui_components_box_draw(cx - 1, cy - 1, cx + 6, cy + 1, c);
+}
+
+static void star_shape (float cx, float cy, float ro, float ri, color_t c) {
+    flat_mode_begin(c);
+    float ox[5], oy[5], ix[5], iy[5];
+    for (int k = 0; k < 5; k++) {
+        float a = -M_PI / 2.0f + k * (2.0f * M_PI / 5.0f);
+        float b = a + M_PI / 5.0f;
+        ox[k] = cx + cosf(a) * ro; oy[k] = cy + sinf(a) * ro;
+        ix[k] = cx + cosf(b) * ri; iy[k] = cy + sinf(b) * ri;
+    }
+    for (int k = 0; k < 5; k++) {
+        int n = (k + 1) % 5;
+        tri(cx, cy, ox[k], oy[k], ix[k], iy[k]);
+        tri(cx, cy, ix[k], iy[k], ox[n], oy[n]);
+    }
+    flat_mode_end();
 }
 
 static void icon_star (int cx, int cy, color_t c) {
@@ -214,16 +248,69 @@ static void cache_flush (void) {
     free(tiles);
     tiles = NULL;
     tiles_count = 0;
+    tiles_entries = 0;
     tiles_list = NULL;
     free(tiles_directory);
     tiles_directory = NULL;
     loading_index = -1;
+    free(group_first);
+    free(group_count);
+    free(entry_group);
+    group_first = NULL;
+    group_count = NULL;
+    entry_group = NULL;
+    group_total = 0;
+    picker_open = false;
+}
+
+static bool same_game (const entry_t *a, const entry_t *b) {
+    if (a->type != ENTRY_TYPE_ROM || b->type != ENTRY_TYPE_ROM) {
+        return false;
+    }
+    char na[160], nb[160];
+    browser_carousel_clean_name(a->name, false, na, sizeof(na), NULL, 0);
+    browser_carousel_clean_name(b->name, false, nb, sizeof(nb), NULL, 0);
+    return strcasecmp(na, nb) == 0;
+}
+
+static bool groups_build (menu_t *menu) {
+    int n = menu->browser.entries;
+    group_first = malloc(sizeof(int) * n);
+    group_count = malloc(sizeof(int) * n);
+    entry_group = malloc(sizeof(int) * n);
+    if (!group_first || !group_count || !entry_group) {
+        return false;
+    }
+    group_total = 0;
+    for (int i = 0; i < n; i++) {
+        if (i > 0 && same_game(&menu->browser.list[group_first[group_total - 1]], &menu->browser.list[i])) {
+            group_count[group_total - 1]++;
+        } else {
+            group_first[group_total] = i;
+            group_count[group_total] = 1;
+            group_total++;
+        }
+        entry_group[i] = group_total - 1;
+    }
+    return true;
+}
+
+static int current_group (menu_t *menu) {
+    int sel = menu->browser.selected;
+    if (!entry_group || sel < 0 || sel >= menu->browser.entries) {
+        return 0;
+    }
+    return entry_group[sel];
+}
+
+static entry_t *group_entry (menu_t *menu, int g) {
+    return &menu->browser.list[group_first[g]];
 }
 
 static void cache_sync (menu_t *menu) {
     const char *dir = path_get(menu->browser.directory);
     bool same = tiles_directory && dir && strcmp(tiles_directory, dir) == 0 &&
-                tiles_count == menu->browser.entries && tiles_list == menu->browser.list;
+                tiles_entries == menu->browser.entries && tiles_list == menu->browser.list;
     if (same) {
         return;
     }
@@ -232,11 +319,17 @@ static void cache_sync (menu_t *menu) {
     if (menu->browser.entries <= 0) {
         return;
     }
-    tiles = calloc(menu->browser.entries, sizeof(tile_info_t));
-    if (!tiles) {
+    if (!groups_build(menu)) {
+        cache_flush();
         return;
     }
-    tiles_count = menu->browser.entries;
+    tiles = calloc(group_total, sizeof(tile_info_t));
+    if (!tiles) {
+        cache_flush();
+        return;
+    }
+    tiles_count = group_total;
+    tiles_entries = menu->browser.entries;
     tiles_list = menu->browser.list;
     tiles_directory = strdup(dir ? dir : "");
 }
@@ -277,7 +370,7 @@ static void cache_update (menu_t *menu) {
     if (!tiles) {
         return;
     }
-    int sel = menu->browser.selected;
+    int sel = current_group(menu);
 
     // Finished decoding?
     if (loading_index >= 0) {
@@ -310,7 +403,7 @@ static void cache_update (menu_t *menu) {
             if (i < 0 || i >= tiles_count || (i < sel - ART_WINDOW_BEFORE)) {
                 continue;
             }
-            entry_t *entry = &menu->browser.list[i];
+            entry_t *entry = group_entry(menu, i);
             if (entry->type != ENTRY_TYPE_ROM) {
                 continue;
             }
@@ -425,6 +518,69 @@ static void display_name (const entry_t *entry, char *out, size_t size) {
     browser_carousel_clean_name(entry->name, entry->type == ENTRY_TYPE_DIR, out, size, NULL, 0);
 }
 
+static const char *path_tail (const char *p) {
+    const char *c = strstr(p, ":/");
+    return c ? c + 1 : p;
+}
+
+static bool entry_is_favorite (menu_t *menu, const entry_t *entry) {
+    path_t *path = path_clone_push(menu->browser.directory, (char *) entry->name);
+    const char *mine = path_tail(path_get(path));
+    bool found = false;
+    for (int i = 0; i < FAVORITES_COUNT && !found; i++) {
+        bookkeeping_item_t *item = &menu->bookkeeping.favorite_items[i];
+        if (item->bookkeeping_type != BOOKKEEPING_TYPE_EMPTY && path_has_value(item->primary_path)) {
+            found = strcmp(path_tail(path_get(item->primary_path)), mine) == 0;
+        }
+    }
+    path_free(path);
+    return found;
+}
+
+static bool group_is_favorite (menu_t *menu, int g) {
+    for (int k = 0; k < group_count[g]; k++) {
+        if (entry_is_favorite(menu, &menu->browser.list[group_first[g] + k])) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static void show_toast (const char *text) {
+    snprintf(toast_text, sizeof(toast_text), "%s", text);
+    toast_time = 1.6f;
+}
+
+static void toggle_favorite (menu_t *menu, int g) {
+    entry_t *rep = group_entry(menu, g);
+    if (rep->type != ENTRY_TYPE_ROM) {
+        return;
+    }
+    bool removed = false;
+    for (int k = 0; k < group_count[g]; k++) {
+        entry_t *e = &menu->browser.list[group_first[g] + k];
+        path_t *path = path_clone_push(menu->browser.directory, e->name);
+        const char *mine = path_tail(path_get(path));
+        for (int i = FAVORITES_COUNT - 1; i >= 0; i--) {
+            bookkeeping_item_t *item = &menu->bookkeeping.favorite_items[i];
+            if (item->bookkeeping_type != BOOKKEEPING_TYPE_EMPTY && path_has_value(item->primary_path) &&
+                strcmp(path_tail(path_get(item->primary_path)), mine) == 0) {
+                bookkeeping_favorite_remove(&menu->bookkeeping, i);
+                removed = true;
+            }
+        }
+        path_free(path);
+    }
+    if (removed) {
+        show_toast("Removed from favorites");
+    } else {
+        path_t *path = path_clone_push(menu->browser.directory, rep->name);
+        bookkeeping_favorite_add(&menu->bookkeeping, path, NULL, BOOKKEEPING_TYPE_ROM);
+        path_free(path);
+        show_toast("Added to favorites");
+    }
+}
+
 static void mask_corners (int x0, int y0, int x1, int y1, int r, color_t bg) {
     // Paint the background colour outside the rounded corners of an image.
     for (int i = 0; i < r; i++) {
@@ -534,7 +690,13 @@ static color_t ring_color (void) {
 }
 
 static void draw_tile (menu_t *menu, int i, int x, int y, int size, bool focused) {
-    entry_t *entry = &menu->browser.list[i];
+    entry_t *entry = group_entry(menu, i);
+    if (group_count[i] > 1) {
+        // Stacked cards behind the tile hint that there are several versions.
+        int hh = TILE_H(size);
+        ui_components_rounded_box_draw(x + 10, y - 8, x + size - 10, y + 4, 10, RGBA32(0x80, 0x84, 0x90, 0x70));
+        ui_components_rounded_box_draw(x + 5, y - 4, x + size - 5, y + hh / 2, 11, RGBA32(0x80, 0x84, 0x90, 0xA0));
+    }
     tile_info_t *t = tiles ? &tiles[i] : NULL;
     int hgt = TILE_H(size);
     int r = 12;
@@ -553,6 +715,20 @@ static void draw_tile (menu_t *menu, int i, int x, int y, int size, bool focused
     char name[128];
     display_name(entry, name, sizeof(name));
     cover_draw_alpha(name, entry->type, img, x, y, size, hgt, r, alpha);
+
+    if (group_is_favorite(menu, i)) {
+        int bx = x + size - 18, by = y + 17;
+        ui_components_rounded_box_draw(bx - 13, by - 13, bx + 13, by + 13, 13, RGBA32(0x00, 0x00, 0x00, 0x90));
+        star_shape(bx, by + 1, 9.5f, 4.0f, RGBA32(0xFF, 0xC8, 0x1E, 0xFF));
+    }
+    if (group_count[i] > 1) {
+        char badge[8];
+        snprintf(badge, sizeof(badge), "%d", group_count[i]);
+        int bx = x + 8, by = y + 8;
+        ui_components_rounded_box_draw(bx, by, bx + 26, by + 22, 11, RGBA32(0x00, 0x00, 0x00, 0x90));
+        rdpq_text_print(&(rdpq_textparms_t) { .style_id = STL_WHITE, .width = 26, .height = 22, .align = ALIGN_CENTER, .valign = VALIGN_CENTER, .wrap = WRAP_NONE },
+            FNT_DEFAULT, bx, by, badge);
+    }
 
     if (focused) {
         int pad = 6 + (int) roundf(spring_ring.x);
@@ -580,9 +756,84 @@ void browser_carousel_suspend (void) {
     }
 }
 
+static int picker_group = 0;
+
+static void version_label (const entry_t *entry, char *out, size_t size) {
+    // "Donkey Kong 64 (Europe) (En,Fr,De,Es).z64" -> "Europe / En,Fr,De,Es"
+    char tmp[256];
+    snprintf(tmp, sizeof(tmp), "%s", entry->name);
+    char *dot = strrchr(tmp, '.');
+    if (dot && dot != tmp) {
+        *dot = '\0';
+    }
+    size_t o = 0;
+    int depth = 0;
+    out[0] = '\0';
+    for (const char *c = tmp; *c; c++) {
+        if (*c == '(' || *c == '[') {
+            if (depth == 0 && o > 0 && o + 3 < size) {
+                out[o++] = ' '; out[o++] = '/'; out[o++] = ' ';
+            }
+            depth++;
+            continue;
+        }
+        if ((*c == ')' || *c == ']') && depth > 0) {
+            depth--;
+            continue;
+        }
+        if (depth > 0 && o + 1 < size) {
+            out[o++] = *c;
+        }
+    }
+    out[o] = '\0';
+    if (o == 0) {
+        snprintf(out, size, "%s", entry->name);
+    }
+}
+
+static void select_group (menu_t *menu, int g) {
+    menu->browser.selected = group_first[g];
+    menu->browser.entry = &menu->browser.list[group_first[g]];
+}
+
 bool browser_carousel_process (menu_t *menu) {
     if (!browser_carousel_active()) {
         return false;
+    }
+
+    cache_sync(menu);
+
+    if (picker_open) {
+        int n = group_count[picker_group];
+        bool launch = false;
+        if (menu->actions.go_up && picker_selected > 0) {
+            picker_selected--;
+            sound_play_effect(SFX_CURSOR);
+        } else if (menu->actions.go_down && picker_selected < n - 1) {
+            picker_selected++;
+            sound_play_effect(SFX_CURSOR);
+        } else if (menu->actions.back) {
+            picker_open = false;
+            sound_play_effect(SFX_EXIT);
+        } else if (menu->actions.enter) {
+            menu->browser.selected = group_first[picker_group] + picker_selected;
+            menu->browser.entry = &menu->browser.list[menu->browser.selected];
+            picker_open = false;
+            launch = true;
+        }
+        menu->actions.go_left = false;
+        menu->actions.go_right = false;
+        menu->actions.go_up = false;
+        menu->actions.go_down = false;
+        menu->actions.back = false;
+        menu->actions.options = false;
+        menu->actions.settings = false;
+        menu->actions.lz_context = false;
+        if (!launch) {
+            menu->actions.enter = false;
+            return true;
+        }
+        return false;   // let the browser start the chosen version
     }
 
     if (focus_shortcuts) {
@@ -615,10 +866,31 @@ bool browser_carousel_process (menu_t *menu) {
         return true;
     }
 
+    if (group_total > 0 && menu->actions.lz_context) {
+        toggle_favorite(menu, current_group(menu));
+        sound_play_effect(SFX_SETTING);
+        menu->actions.lz_context = false;
+        return true;
+    }
+
+    if (group_total > 0 && menu->actions.enter && group_count[current_group(menu)] > 1) {
+        picker_group = current_group(menu);
+        picker_selected = 0;
+        picker_open = true;
+        picker_anim = (spring_t) { 0.0f, 0.0f };
+        menu->actions.enter = false;
+        sound_play_effect(SFX_ENTER);
+        return true;
+    }
+
     bool left = menu->actions.go_left;
     bool right = menu->actions.go_right;
+    menu->actions.go_left = false;
+    menu->actions.go_right = false;
+    menu->actions.go_up = false;
+    menu->actions.go_down = false;
 
-    if (left || right) {
+    if ((left || right) && group_total > 0) {
         // Comfortable hold-to-scroll speed independent of the frame rate:
         // first repeat after 0.35 s, then ~9 tiles/s, ~16 tiles/s after holding for a while.
         uint64_t now = get_ticks();
@@ -635,23 +907,93 @@ bool browser_carousel_process (menu_t *menu) {
         }
         if (allow) {
             last_move_ticks = now;
-            int entries = menu->browser.entries;
-            int sel = menu->browser.selected;
-            if (!menu->settings.wrap_file_list_scrolling && !menu->actions.go_fast) {
-                if (left && sel <= 0) pending_bump = -1;
-                if (right && sel >= entries - 1) pending_bump = 1;
+            int g = current_group(menu);
+            int step = menu->actions.go_fast ? 10 : 1;
+            int ng = g + (right ? step : -step);
+            if (menu->settings.wrap_file_list_scrolling && !menu->actions.go_fast) {
+                ng = (ng % group_total + group_total) % group_total;
+            } else {
+                if (ng < 0) {
+                    ng = 0;
+                    if (g == 0) pending_bump = -1;
+                }
+                if (ng > group_total - 1) {
+                    ng = group_total - 1;
+                    if (g == group_total - 1) pending_bump = 1;
+                }
             }
-        } else {
-            left = false;
-            right = false;
+            if (ng != g) {
+                select_group(menu, ng);
+                sound_play_effect(SFX_CURSOR);
+            }
         }
     }
-
-    menu->actions.go_up = left;
-    menu->actions.go_down = right;
-    menu->actions.go_left = false;
-    menu->actions.go_right = false;
     return false;
+}
+
+static void draw_picker (menu_t *menu) {
+    const ui_theme_t *th = ui_theme();
+    int g = picker_group;
+    int n = group_count[g];
+    spring_step(&picker_anim, 1.0f, 260.0f, 0.75f, frame_dt);
+    int off = (int) roundf((1.0f - picker_anim.x) * 40.0f);
+
+    ui_components_box_draw(0, 0, DISPLAY_WIDTH, DISPLAY_HEIGHT, RGBA32(0x00, 0x00, 0x00, 0x90));
+
+    int x0 = 70, x1 = DISPLAY_WIDTH - 70;
+    int rows = n > 6 ? 6 : n;
+    int y0 = 96 + off, y1 = y0 + 150 + rows * 30;
+    if (y1 < y0 + 250) y1 = y0 + 250;
+    ui_components_rounded_box_draw(x0, y0, x1, y1, 20, th->dialog_bg);
+    ui_components_rounded_outline_draw(x0, y0, x1, y1, 20, 1, th->panel_edge);
+
+    char name[160];
+    display_name(group_entry(menu, g), name, sizeof(name));
+    rdpq_text_printn(&(rdpq_textparms_t) { .style_id = STL_BLUE, .width = x1 - x0 - 48, .height = 22, .wrap = WRAP_ELLIPSES },
+        FNT_DEFAULT, x0 + 24, y0 + 18, name, strlen(name));
+    char sub[48];
+    snprintf(sub, sizeof(sub), "%d versions - choose one to start", n);
+    rdpq_text_print(&(rdpq_textparms_t) { .style_id = STL_GRAY, .width = x1 - x0 - 48, .height = 22, .wrap = WRAP_NONE },
+        FNT_DEFAULT, x0 + 24, y0 + 40, sub);
+
+    // Cover on the left.
+    tile_info_t *t = tiles ? &tiles[g] : NULL;
+    surface_t *img = (t && t->art && !t->art->loading) ? t->art->image : NULL;
+    browser_carousel_cover_draw(name, ENTRY_TYPE_ROM, img, x0 + 24, y0 + 76, 160, 120, 12);
+
+    // Version list on the right.
+    int first = picker_selected - rows + 1;
+    if (first < 0) first = 0;
+    int lx = x0 + 208, lx1 = x1 - 24;
+    for (int r = 0; r < rows && first + r < n; r++) {
+        int k = first + r;
+        int ry = y0 + 76 + r * 30;
+        if (k == picker_selected) {
+            ui_components_highlight_draw(lx - 8, ry - 3, lx1, ry + 23);
+        }
+        char label[160];
+        version_label(&menu->browser.list[group_first[g] + k], label, sizeof(label));
+        rdpq_text_printn(&(rdpq_textparms_t) { .style_id = (k == picker_selected) ? STL_DEFAULT : STL_GRAY, .width = lx1 - lx - 4, .height = 22, .wrap = WRAP_ELLIPSES },
+            FNT_DEFAULT, lx, ry, label, strlen(label));
+    }
+
+    rdpq_text_print(&(rdpq_textparms_t) { .style_id = STL_GRAY, .width = x1 - x0 - 48, .height = 22, .align = ALIGN_RIGHT, .wrap = WRAP_NONE },
+        FNT_DEFAULT, x0 + 24, y1 - 34, "A: Start    B: Back    ▲▼: Choose");
+}
+
+static void draw_toast (void) {
+    if (toast_time <= 0.0f) {
+        return;
+    }
+    toast_time -= frame_dt;
+    const ui_theme_t *th = ui_theme();
+    int w = 260, x0 = (DISPLAY_WIDTH - w) / 2, y0 = 58;
+    float k = toast_time > 0.25f ? 1.0f : toast_time / 0.25f;
+    y0 -= (int) ((1.0f - k) * 20.0f);
+    ui_components_rounded_box_draw(x0, y0, x0 + w, y0 + 30, 15, th->dialog_bg);
+    ui_components_rounded_outline_draw(x0, y0, x0 + w, y0 + 30, 15, 1, th->panel_edge);
+    rdpq_text_print(&(rdpq_textparms_t) { .style_id = STL_DEFAULT, .width = w, .height = 30, .align = ALIGN_CENTER, .valign = VALIGN_CENTER, .wrap = WRAP_NONE },
+        FNT_DEFAULT, x0, y0, toast_text);
 }
 
 void browser_carousel_draw (menu_t *menu) {
@@ -665,8 +1007,8 @@ void browser_carousel_draw (menu_t *menu) {
     if (frame_dt < 0.0f) frame_dt = 0.0f;
     last_frame_ticks = now;
 
-    int entries = menu->browser.entries;
-    int sel = menu->browser.selected;
+    int entries = tiles ? group_total : 0;
+    int sel = current_group(menu);
     if (sel < 0) sel = 0;
 
     // Top bar: current folder on the left, clock on the right.
@@ -762,7 +1104,7 @@ void browser_carousel_draw (menu_t *menu) {
 
         // Title of the focused entry above the row.
         char name[160];
-        display_name(&menu->browser.list[sel], name, sizeof(name));
+        display_name(group_entry(menu, sel), name, sizeof(name));
         int title_x = focused_x + (int) roundf(spring_title.x);
         if (title_x < ROW_X0) title_x = ROW_X0;
         if (title_x > DISPLAY_WIDTH - ROW_X0 - 40) title_x = DISPLAY_WIDTH - ROW_X0 - 40;
@@ -772,10 +1114,21 @@ void browser_carousel_draw (menu_t *menu) {
         );
 
         // Info line under the row.
-        entry_t *entry = &menu->browser.list[sel];
+        entry_t *entry = group_entry(menu, sel);
         char info[96];
         tile_info_t *t = tiles ? &tiles[sel] : NULL;
-        if (entry->type == ENTRY_TYPE_DIR) {
+        if (group_count[sel] > 1) {
+            char regions[48] = "";
+            for (int k = 0; k < group_count[sel] && strlen(regions) < 30; k++) {
+                char clean[160], region[16];
+                browser_carousel_clean_name(menu->browser.list[group_first[sel] + k].name, false, clean, sizeof(clean), region, sizeof(region));
+                if (region[0] && !strstr(regions, region)) {
+                    if (regions[0]) strcat(regions, ", ");
+                    strcat(regions, region);
+                }
+            }
+            snprintf(info, sizeof(info), "N64 game  |  %d versions%s%s", group_count[sel], regions[0] ? "  |  " : "", regions);
+        } else if (entry->type == ENTRY_TYPE_DIR) {
             snprintf(info, sizeof(info), "Folder");
         } else if (entry->type == ENTRY_TYPE_ROM && t && t->is_rom) {
             char clean[160], region[16];
@@ -840,8 +1193,8 @@ void browser_carousel_draw (menu_t *menu) {
 
     const char *action = "A: Open";
     if (!focus_shortcuts && entries > 0) {
-        switch (menu->browser.list[sel].type) {
-            case ENTRY_TYPE_ROM: action = "A: Start"; break;
+        switch (group_entry(menu, sel)->type) {
+            case ENTRY_TYPE_ROM: action = (group_count[sel] > 1) ? "A: Versions" : "A: Start"; break;
             case ENTRY_TYPE_DISK: action = "A: Load"; break;
             case ENTRY_TYPE_DIR: action = "A: Open"; break;
             default: action = "A: Show"; break;
@@ -853,5 +1206,10 @@ void browser_carousel_draw (menu_t *menu) {
     ui_components_actions_bar_text_draw(STL_DEFAULT, ALIGN_CENTER, VALIGN_TOP,
         focus_shortcuts ? "◀ ▶ Shortcuts\n▲ Games" : "◀ ▶ Browse  C: Fast\n▼ Shortcuts");
     ui_components_actions_bar_text_draw(STL_DEFAULT, ALIGN_RIGHT, VALIGN_TOP,
-        "Start: Menu\nR: Options");
+        "Start: Menu\nR: Options  Z: Favorite");
+
+    if (picker_open && tiles) {
+        draw_picker(menu);
+    }
+    draw_toast();
 }
