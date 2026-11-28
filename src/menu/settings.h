@@ -86,6 +86,9 @@ typedef struct {
     /** @brief Keep the last versions of a save file before a game starts. */
     bool save_backups_enabled;
 
+    /** @brief Minutes without input before the screen saver starts (0 = off). */
+    int screensaver_minutes;
+
 #ifdef FEATURE_AUTOLOAD_ROM_ENABLED
     /** @brief Enable the ability to bypass the menu and instantly load a ROM on power and reset button */
     bool rom_autoload_enabled;

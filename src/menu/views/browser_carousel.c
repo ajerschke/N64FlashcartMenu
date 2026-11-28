@@ -79,11 +79,16 @@ static bool picker_open = false;    // version picker for a group
 static int picker_selected = 0;
 static spring_t picker_anim;
 
+
 static char jump_letter = 0;        // letter shown while jumping with the C buttons
 static float jump_time = 0.0f;
 
 static char toast_text[64];
 static float toast_time = 0.0f;
+
+static float idle_time = 0.0f;      // seconds without input
+static bool saver_active = false;
+static float saver_time = 0.0f;
 
 static tile_info_t *tiles = NULL;
 static tile_info_t continue_tile;
@@ -708,7 +713,7 @@ static void cover_draw_alpha (const char *name, int type, surface_t *img, int x,
                 .filtering = true,
             });
         rdpq_mode_pop();
-        mask_corners(x, y, x + w, y + hgt, r, th->background_empty);
+        mask_corners(x, y, x + w, y + hgt, r, saver_active ? RGBA32(0x00, 0x00, 0x00, 0xFF) : th->background_empty);
     }
 }
 
@@ -952,6 +957,21 @@ bool browser_carousel_process (menu_t *menu) {
 
     cache_sync(menu);
 
+    bool any_input = menu->actions.go_up || menu->actions.go_down || menu->actions.go_left || menu->actions.go_right ||
+                     menu->actions.enter || menu->actions.back || menu->actions.options || menu->actions.settings ||
+                     menu->actions.lz_context;
+    if (any_input) {
+        idle_time = 0.0f;
+        if (saver_active) {
+            // The first press only wakes the menu up.
+            saver_active = false;
+            menu->actions.go_up = menu->actions.go_down = menu->actions.go_left = menu->actions.go_right = false;
+            menu->actions.enter = menu->actions.back = menu->actions.options = menu->actions.settings = false;
+            menu->actions.lz_context = false;
+            return true;
+        }
+    }
+
     if (picker_open) {
         int n = group_count[picker_group];
         bool launch = false;
@@ -1183,6 +1203,43 @@ static void draw_jump_letter (void) {
         FNT_DEFAULT, cx - s / 2, cy - s / 2, text);
 }
 
+static void draw_screensaver (menu_t *menu) {
+    saver_time += frame_dt;
+    ui_components_box_draw(0, 0, DISPLAY_WIDTH, DISPLAY_HEIGHT, RGBA32(0x00, 0x00, 0x00, 0xFF));
+
+    // A slowly drifting cover, so no pixel stays lit in the same place.
+    const char *name_src = NULL;
+    surface_t *img = NULL;
+    int type = ENTRY_TYPE_ROM;
+    if (continue_avail) {
+        name_src = continue_name;
+        img = (continue_tile.art && !continue_tile.art->loading) ? continue_tile.art->image : NULL;
+    } else if (tiles && group_total > 0) {
+        int g = current_group(menu);
+        entry_t *e = group_entry(menu, g);
+        name_src = e->name;
+        type = e->type;
+        img = (tiles[g].art && !tiles[g].art->loading) ? tiles[g].art->image : NULL;
+    }
+    int w = 240, h = 180;
+    int cx = DISPLAY_WIDTH / 2 + (int) (sinf(saver_time * 0.11f) * 150.0f);
+    int cy = DISPLAY_HEIGHT / 2 - 20 + (int) (sinf(saver_time * 0.07f + 1.3f) * 100.0f);
+    if (name_src) {
+        char name[160];
+        browser_carousel_clean_name(name_src, type == ENTRY_TYPE_DIR, name, sizeof(name), NULL, 0);
+        cover_draw_alpha(name, type, img, cx - w / 2, cy - h / 2, w, h, 16, 1.0f);
+        // Keep it dim.
+        ui_components_rounded_box_draw(cx - w / 2, cy - h / 2, cx + w / 2, cy + h / 2, 16, RGBA32(0x00, 0x00, 0x00, 0x70));
+    }
+    if (menu->current_time >= 0) {
+        char clock[16];
+        struct tm *tm = localtime(&menu->current_time);
+        strftime(clock, sizeof(clock), "%H:%M", tm);
+        rdpq_text_print(&(rdpq_textparms_t) { .style_id = STL_GRAY, .width = w, .height = 22, .align = ALIGN_CENTER, .wrap = WRAP_NONE },
+            FNT_DEFAULT, cx - w / 2, cy + h / 2 + 10, clock);
+    }
+}
+
 static void draw_toast (void) {
     if (toast_time <= 0.0f) {
         return;
@@ -1208,6 +1265,17 @@ void browser_carousel_draw (menu_t *menu) {
     if (frame_dt > 0.05f) frame_dt = 0.05f;     // e.g. after returning from another screen
     if (frame_dt < 0.0f) frame_dt = 0.0f;
     last_frame_ticks = now;
+
+    idle_time += frame_dt;
+    int saver_minutes = menu->settings.screensaver_minutes;
+    if (!saver_active && saver_minutes > 0 && idle_time > saver_minutes * 60.0f && !picker_open) {
+        saver_active = true;
+        saver_time = 0.0f;
+    }
+    if (saver_active) {
+        draw_screensaver(menu);
+        return;
+    }
 
     int groups = tiles ? group_total : 0;
     int gsel = current_group(menu);

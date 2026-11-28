@@ -35,6 +35,11 @@ static void set_ui_theme_type (menu_t *menu, void *arg) {
     settings_save(&menu->settings);
 }
 
+static void set_screensaver_type (menu_t *menu, void *arg) {
+    menu->settings.screensaver_minutes = (int)(uintptr_t)(arg);
+    settings_save(&menu->settings);
+}
+
 static void set_save_backups_type (menu_t *menu, void *arg) {
     menu->settings.save_backups_enabled = (bool)(uintptr_t)(arg);
     settings_save(&menu->settings);
@@ -229,6 +234,24 @@ static component_context_menu_t set_ui_theme_type_context_menu = {
         {.text = "Liquid Glass", .action = set_ui_theme_type, .arg = (void *)(uintptr_t)(UI_THEME_GLASS) },
         {.text = "Console Light", .action = set_ui_theme_type, .arg = (void *)(uintptr_t)(UI_THEME_CONSOLE_LIGHT) },
         {.text = "Console Dark", .action = set_ui_theme_type, .arg = (void *)(uintptr_t)(UI_THEME_CONSOLE_DARK) },
+        COMPONENT_CONTEXT_MENU_LIST_END,
+    }
+};
+
+static int get_screensaver_current_selection (menu_t *menu) {
+    switch (menu->settings.screensaver_minutes) {
+        case 0: return 2;
+        case 10: return 1;
+        default: return 0;
+    }
+}
+
+static component_context_menu_t set_screensaver_type_context_menu = {
+    .get_default_selection = get_screensaver_current_selection,
+    .list = {
+        {.text = "3 min", .action = set_screensaver_type, .arg = (void *)(uintptr_t)(3) },
+        {.text = "10 min", .action = set_screensaver_type, .arg = (void *)(uintptr_t)(10) },
+        {.text = "Off", .action = set_screensaver_type, .arg = (void *)(uintptr_t)(0) },
         COMPONENT_CONTEXT_MENU_LIST_END,
     }
 };
@@ -476,6 +499,8 @@ static const char *get_rom_autoload_value(menu_t *menu) {
 
 static const settings_row_t general_settings[] = {
     { "Theme", &set_ui_theme_type_context_menu, NULL, NULL, NULL },
+    { "Screen Saver", &set_screensaver_type_context_menu, NULL, NULL,
+      "Console themes: dims the screen after a while without input (protects plasma and OLED TVs)." },
     { "Animation Frame Rate", &set_animation_fps_type_context_menu, NULL, NULL,
       "Applies to the Console themes. Use 30 fps if fast motion looks combed on your TV." },
     { "Default Directory", NULL, get_default_directory_value, NULL, NULL },
