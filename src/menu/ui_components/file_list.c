@@ -8,6 +8,7 @@
 #include <limits.h>
 #include <stdint.h>
 #include <string.h>
+#include <math.h>
 
 #include "../ui_components.h"
 #include "../fonts.h"
@@ -301,13 +302,28 @@ void ui_components_file_list_draw(
         int highlight_height = (layout->bbox.y1 - layout->bbox.y0) / layout->nlines;
         int highlight_y = name_y + ((selected - starting_position) * highlight_height);
 
-        ui_components_box_draw(
-            FILE_LIST_HIGHLIGHT_X,
-            highlight_y,
-            FILE_LIST_HIGHLIGHT_X + FILE_LIST_HIGHLIGHT_WIDTH,
-            highlight_y + highlight_height,
-            FILE_LIST_HIGHLIGHT_COLOR
-        );
+        if (ui_theme()->modern) {
+            static float highlight_anim_y = -1000.0f;
+            if (highlight_anim_y < 0.0f || fabsf(highlight_anim_y - highlight_y) > (highlight_height * 6)) {
+                highlight_anim_y = highlight_y;
+            }
+            highlight_anim_y = ui_theme_ease(highlight_anim_y, highlight_y);
+            int hy = (int) highlight_anim_y;
+            ui_components_highlight_draw(
+                FILE_LIST_HIGHLIGHT_X + 6,
+                hy - 1,
+                FILE_LIST_HIGHLIGHT_X + FILE_LIST_HIGHLIGHT_WIDTH - 4,
+                hy + highlight_height + 1
+            );
+        } else {
+            ui_components_box_draw(
+                FILE_LIST_HIGHLIGHT_X,
+                highlight_y,
+                FILE_LIST_HIGHLIGHT_X + FILE_LIST_HIGHLIGHT_WIDTH,
+                highlight_y + highlight_height,
+                FILE_LIST_HIGHLIGHT_COLOR
+            );
+        }
 
         rdpq_paragraph_render(
             layout,

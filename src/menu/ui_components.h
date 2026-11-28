@@ -89,6 +89,21 @@ void ui_components_box_draw(int x0, int y0, int x1, int y1, color_t color);
  */
 void ui_components_border_draw(int x0, int y0, int x1, int y1);
 
+/** @brief Draw a filled rounded rectangle (supports translucent colors). */
+void ui_components_rounded_box_draw(int x0, int y0, int x1, int y1, int r, color_t color);
+
+/** @brief Draw a rounded rectangle with a two-tone fill split at split_y. */
+void ui_components_rounded_box_draw_gradient(int x0, int y0, int x1, int y1, int r, color_t top, color_t bottom, int split_y);
+
+/** @brief Draw a rounded outline of thickness t. */
+void ui_components_rounded_outline_draw(int x0, int y0, int x1, int y1, int r, int t, color_t color);
+
+/** @brief Draw a themed panel (rounded, translucent in the glass theme). */
+void ui_components_panel_draw(int x0, int y0, int x1, int y1);
+
+/** @brief Draw a themed selection highlight. */
+void ui_components_highlight_draw(int x0, int y0, int x1, int y1);
+
 /**
  * @brief Draw the layout component with tabs.
  */

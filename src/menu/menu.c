@@ -26,6 +26,7 @@
 #include "usb_comm.h"
 #include "utils/fs.h"
 #include "views/views.h"
+#include "ui_components/theme.h"
 
 #define MENU_DIRECTORY              "/menu"
 #define MENU_SETTINGS_FILE          "config.ini"
@@ -126,6 +127,8 @@ static void menu_init (boot_params_t *boot_params) {
     path_push(path, MENU_CUSTOM_FONT_FILE);
     fonts_init(path_get(path));
     path_pop(path);
+
+    ui_theme_set((ui_theme_id_t) menu->settings.ui_theme);
 
     // path_push(path, MENU_CUSTOM_BGM_FILE);
     // bgm_init(path_get(path));

@@ -149,13 +149,22 @@ void ui_components_context_menu_draw(component_context_menu_t *cm) {
     int highlight_height = (layout->bbox.y1 - layout->bbox.y0) / layout->nlines;
     int highlight_y = VISIBLE_AREA_Y0 + layout->bbox.y0 + ((cm->row_selected) * highlight_height);
 
-    ui_components_box_draw(
-        highlight_x0,
-        highlight_y,
-        highlight_x1,
-        highlight_y + highlight_height,
-        CONTEXT_MENU_HIGHLIGHT_COLOR
-    );
+    if (ui_theme()->modern) {
+        ui_components_highlight_draw(
+            highlight_x0 - 2,
+            highlight_y - 1,
+            highlight_x1 + 2,
+            highlight_y + highlight_height + 1
+        );
+    } else {
+        ui_components_box_draw(
+            highlight_x0,
+            highlight_y,
+            highlight_x1,
+            highlight_y + highlight_height,
+            CONTEXT_MENU_HIGHLIGHT_COLOR
+        );
+    }
 
     rdpq_paragraph_render(layout, VISIBLE_AREA_X0, VISIBLE_AREA_Y0);
 

@@ -7,6 +7,8 @@
 #ifndef FONTS_H__
 #define FONTS_H__
 
+#include <libdragon.h>
+
 /**
  * @brief Font type enumeration.
  * 
@@ -42,5 +44,10 @@ typedef enum {
  * @param custom_font_path Path to the custom font file.
  */
 void fonts_init(char *custom_font_path);
+
+/**
+ * @brief Re-apply the font style colors (one color per menu_font_style_t).
+ */
+void fonts_apply_theme(const color_t *colors);
 
 #endif /* FONTS_H__ */

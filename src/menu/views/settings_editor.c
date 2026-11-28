@@ -29,6 +29,12 @@ static void set_loading_progress_bar_enabled_type (menu_t *menu, void *arg) {
 }
 #endif
 
+static void set_ui_theme_type (menu_t *menu, void *arg) {
+    menu->settings.ui_theme = (int)(uintptr_t)(arg);
+    ui_theme_set((ui_theme_id_t) menu->settings.ui_theme);
+    settings_save(&menu->settings);
+}
+
 static void set_protected_entries_type (menu_t *menu, void *arg) {
     menu->settings.show_protected_entries = (bool)(uintptr_t)(arg);
     settings_save(&menu->settings);
@@ -199,6 +205,22 @@ static component_context_menu_t set_loading_progress_bar_enabled_context_menu = 
 static int get_protected_entries_current_selection (menu_t *menu) {
     return menu->settings.show_protected_entries ? 0 : 1;
 }
+
+static int get_ui_theme_current_selection (menu_t *menu) {
+    int theme = menu->settings.ui_theme;
+    return (theme >= 0 && theme < UI_THEME_COUNT) ? theme : 0;
+}
+
+static component_context_menu_t set_ui_theme_type_context_menu = {
+    .get_default_selection = get_ui_theme_current_selection,
+    .list = {
+        {.text = "Classic", .action = set_ui_theme_type, .arg = (void *)(uintptr_t)(UI_THEME_CLASSIC) },
+        {.text = "Liquid Glass", .action = set_ui_theme_type, .arg = (void *)(uintptr_t)(UI_THEME_GLASS) },
+        {.text = "Console Light", .action = set_ui_theme_type, .arg = (void *)(uintptr_t)(UI_THEME_CONSOLE_LIGHT) },
+        {.text = "Console Dark", .action = set_ui_theme_type, .arg = (void *)(uintptr_t)(UI_THEME_CONSOLE_DARK) },
+        COMPONENT_CONTEXT_MENU_LIST_END,
+    }
+};
 
 static component_context_menu_t set_protected_entries_type_context_menu = {
     .get_default_selection = get_protected_entries_current_selection,
@@ -416,6 +438,7 @@ static const char *get_rom_autoload_value(menu_t *menu) {
 #endif
 
 static const settings_row_t general_settings[] = {
+    { "Theme", &set_ui_theme_type_context_menu, NULL, NULL, NULL },
     { "Default Directory", NULL, get_default_directory_value, NULL, NULL },
     { "Use Saves Folder", &set_use_saves_folder_type_context_menu, NULL, NULL, NULL },
     { "Wrap File List", &set_wrap_file_list_scrolling_context_menu, NULL, NULL, NULL },

@@ -19,11 +19,137 @@
  * @param y1 The y-coordinate of the bottom-right corner.
  * @param color The color of the box.
  */
-void ui_components_box_draw (int x0, int y0, int x1, int y1, color_t color) {
+#include <math.h>
+
+static inline int clamp_radius (int x0, int y0, int x1, int y1, int r) {
+    int w = x1 - x0;
+    int h = y1 - y0;
+    if (r * 2 > w) r = w / 2;
+    if (r * 2 > h) r = h / 2;
+    return r < 0 ? 0 : r;
+}
+
+static inline int corner_inset (int r, int row) {
+    float d = (float) r - (float) row - 0.5f;
+    return r - (int) (sqrtf((float) (r * r) - d * d) + 0.5f);
+}
+
+static void blend_mode_begin (void) {
     rdpq_mode_push();
-        rdpq_set_mode_fill(color);
-        rdpq_fill_rectangle(x0, y0, x1, y1);
+    rdpq_set_mode_standard();
+    rdpq_mode_combiner(RDPQ_COMBINER_FLAT);
+    rdpq_mode_blender(RDPQ_BLENDER_MULTIPLY);
+    rdpq_mode_dithering(DITHER_SQUARE_SQUARE);
+}
+
+static void blend_mode_end (void) {
     rdpq_mode_pop();
+}
+
+static void rect_raw (int x0, int y0, int x1, int y1) {
+    if (x1 > x0 && y1 > y0) {
+        rdpq_fill_rectangle(x0, y0, x1, y1);
+    }
+}
+
+void ui_components_rounded_box_draw_gradient (int x0, int y0, int x1, int y1, int r, color_t top, color_t bottom, int split_y) {
+    r = clamp_radius(x0, y0, x1, y1, r);
+    blend_mode_begin();
+    color_t last = top;
+    rdpq_set_prim_color(top);
+    for (int i = 0; i < r; i++) {
+        int dx = corner_inset(r, i);
+        int yt = y0 + i;
+        color_t c = (yt < split_y) ? top : bottom;
+        if (color_to_packed32(c) != color_to_packed32(last)) { rdpq_set_prim_color(c); last = c; }
+        rect_raw(x0 + dx, yt, x1 - dx, yt + 1);
+    }
+    int ym0 = y0 + r;
+    int ym1 = y1 - r;
+    int ys = split_y < ym0 ? ym0 : (split_y > ym1 ? ym1 : split_y);
+    if (color_to_packed32(top) != color_to_packed32(last)) { rdpq_set_prim_color(top); last = top; }
+    rect_raw(x0, ym0, x1, ys);
+    if (color_to_packed32(bottom) != color_to_packed32(last)) { rdpq_set_prim_color(bottom); last = bottom; }
+    rect_raw(x0, ys, x1, ym1);
+    for (int i = 0; i < r; i++) {
+        int dx = corner_inset(r, i);
+        int yb = y1 - 1 - i;
+        color_t c = (yb < split_y) ? top : bottom;
+        if (color_to_packed32(c) != color_to_packed32(last)) { rdpq_set_prim_color(c); last = c; }
+        rect_raw(x0 + dx, yb, x1 - dx, yb + 1);
+    }
+    blend_mode_end();
+}
+
+void ui_components_rounded_box_draw (int x0, int y0, int x1, int y1, int r, color_t color) {
+    ui_components_rounded_box_draw_gradient(x0, y0, x1, y1, r, color, color, y1);
+}
+
+void ui_components_rounded_outline_draw (int x0, int y0, int x1, int y1, int r, int t, color_t color) {
+    r = clamp_radius(x0, y0, x1, y1, r);
+    if (t < 1) t = 1;
+    if (r < t) r = t;
+    blend_mode_begin();
+    rdpq_set_prim_color(color);
+    for (int i = 0; i < r; i++) {
+        int dx_out = corner_inset(r, i);
+        int ys[2] = { y0 + i, y1 - 1 - i };
+        for (int k = 0; k < 2; k++) {
+            int y = ys[k];
+            if (i < t) {
+                rect_raw(x0 + dx_out, y, x1 - dx_out, y + 1);
+            } else {
+                int dx_in = t + corner_inset(r - t, i - t);
+                if (dx_in < dx_out + 1) dx_in = dx_out + 1;
+                rect_raw(x0 + dx_out, y, x0 + dx_in, y + 1);
+                rect_raw(x1 - dx_in, y, x1 - dx_out, y + 1);
+            }
+        }
+    }
+    rect_raw(x0, y0 + r, x0 + t, y1 - r);
+    rect_raw(x1 - t, y0 + r, x1, y1 - r);
+    blend_mode_end();
+}
+
+void ui_components_panel_draw (int x0, int y0, int x1, int y1) {
+    const ui_theme_t *th = ui_theme();
+    int r = th->radius;
+    ui_components_rounded_box_draw_gradient(x0, y0, x1, y1, r, th->panel_top, th->panel_bottom, y0 + (y1 - y0) / 3);
+    ui_components_rounded_outline_draw(x0, y0, x1, y1, r, 1, th->panel_edge);
+    if (th->gradient_background) {
+        ui_components_box_draw(x0 + r, y0 + 1, x1 - r, y0 + 2, th->panel_shine);
+    }
+}
+
+void ui_components_highlight_draw (int x0, int y0, int x1, int y1) {
+    const ui_theme_t *th = ui_theme();
+    if (!th->modern) {
+        ui_components_box_draw(x0, y0, x1, y1, th->highlight);
+        return;
+    }
+    int r = (y1 - y0) / 2;
+    if (r > 8) r = 8;
+    ui_components_rounded_box_draw(x0, y0, x1, y1, r, th->highlight);
+    if (th->pulsing_focus) {
+        ui_components_rounded_outline_draw(x0 - 2, y0 - 2, x1 + 2, y1 + 2, r + 2, 2, ui_theme_focus_color());
+    } else {
+        ui_components_rounded_outline_draw(x0, y0, x1, y1, r, 1, th->highlight_edge);
+        ui_components_box_draw(x0 + r, y0 + 1, x1 - r, y0 + 2, th->panel_shine);
+    }
+}
+
+void ui_components_box_draw (int x0, int y0, int x1, int y1, color_t color) {
+    if (color.a == 0xFF) {
+        rdpq_mode_push();
+            rdpq_set_mode_fill(color);
+            rdpq_fill_rectangle(x0, y0, x1, y1);
+        rdpq_mode_pop();
+    } else if (color.a != 0x00) {
+        blend_mode_begin();
+            rdpq_set_prim_color(color);
+            rect_raw(x0, y0, x1, y1);
+        blend_mode_end();
+    }
 }
 
 /**
@@ -54,6 +180,11 @@ static void ui_components_border_draw_internal (int x0, int y0, int x1, int y1, 
  * @param y1 The y-coordinate of the bottom-right corner.
  */
 void ui_components_border_draw (int x0, int y0, int x1, int y1) {
+    const ui_theme_t *th = ui_theme();
+    if (th->modern) {
+        ui_components_rounded_outline_draw(x0 - 1, y0 - 1, x1 + 1, y1 + 1, th->radius / 2 + 1, 1, th->panel_edge);
+        return;
+    }
     ui_components_border_draw_internal(x0, y0, x1, y1, BORDER_COLOR);
 }
 
@@ -61,6 +192,12 @@ void ui_components_border_draw (int x0, int y0, int x1, int y1) {
  * @brief Draw the layout with tabs.
  */
 void ui_components_layout_draw_tabbed (void) {
+    if (ui_theme()->modern) {
+        ui_components_panel_draw(VISIBLE_AREA_X0, VISIBLE_AREA_Y0 + TAB_HEIGHT + BORDER_THICKNESS, VISIBLE_AREA_X1, VISIBLE_AREA_Y1);
+        ui_components_box_draw(VISIBLE_AREA_X0 + 12, LAYOUT_ACTIONS_SEPARATOR_Y + 1, VISIBLE_AREA_X1 - 12, LAYOUT_ACTIONS_SEPARATOR_Y + 2, ui_theme()->separator);
+        return;
+    }
+
     ui_components_border_draw(
         VISIBLE_AREA_X0,
         VISIBLE_AREA_Y0 + TAB_HEIGHT + BORDER_THICKNESS,
@@ -81,6 +218,12 @@ void ui_components_layout_draw_tabbed (void) {
  * @brief Draw the layout.
  */
 void ui_components_layout_draw (void) {
+    if (ui_theme()->modern) {
+        ui_components_panel_draw(VISIBLE_AREA_X0, VISIBLE_AREA_Y0, VISIBLE_AREA_X1, VISIBLE_AREA_Y1);
+        ui_components_box_draw(VISIBLE_AREA_X0 + 12, LAYOUT_ACTIONS_SEPARATOR_Y + 1, VISIBLE_AREA_X1 - 12, LAYOUT_ACTIONS_SEPARATOR_Y + 2, ui_theme()->separator);
+        return;
+    }
+
     ui_components_border_draw(
         VISIBLE_AREA_X0,
         VISIBLE_AREA_Y0,
@@ -105,8 +248,20 @@ void ui_components_layout_draw (void) {
  * @param y1 The y-coordinate of the bottom-right corner.
  * @param progress The progress value (0.0 to 1.0).
  */
-void ui_components_progressbar_draw (int x0, int y0, int x1, int y1, float progress) {    
+void ui_components_progressbar_draw (int x0, int y0, int x1, int y1, float progress) {
+    if (progress < 0.0f) progress = 0.0f;
+    if (progress > 1.0f) progress = 1.0f;
     float progress_width = progress * (x1 - x0);
+
+    if (ui_theme()->modern) {
+        int r = (y1 - y0) / 2;
+        if (r > 8) r = 8;
+        ui_components_rounded_box_draw(x0, y0, x1, y1, r, PROGRESSBAR_BG_COLOR);
+        if (progress_width >= 1.0f) {
+            ui_components_rounded_box_draw(x0, y0, x0 + (int) progress_width, y1, r, PROGRESSBAR_DONE_COLOR);
+        }
+        return;
+    }
 
     ui_components_box_draw(x0, y0, x0 + progress_width, y1, PROGRESSBAR_DONE_COLOR);
     ui_components_box_draw(x0 + progress_width, y0, x1, y1, PROGRESSBAR_BG_COLOR);
@@ -164,6 +319,21 @@ void ui_components_loader_draw (float progress, const char *msg) {
  * @param visible_items The number of visible items.
  */
 void ui_components_scrollbar_draw (int x, int y, int width, int height, int position, int items, int visible_items) {
+    if (ui_theme()->modern) {
+        int tx0 = x + (width / 2) - 2;
+        int tx1 = tx0 + 4;
+        int ty0 = y + 6;
+        int th = height - 12;
+        ui_components_rounded_box_draw(tx0, ty0, tx1, ty0 + th, 2, SCROLLBAR_BG_COLOR);
+        if (items > 1 && items > visible_items) {
+            int scroll_height = (int) ((visible_items / (float) (items)) * th);
+            if (scroll_height < 8) scroll_height = 8;
+            float scroll_position = ((position / (float) (items - 1)) * (th - scroll_height));
+            ui_components_rounded_box_draw(tx0, ty0 + (int) scroll_position, tx1, ty0 + (int) scroll_position + scroll_height, 2, SCROLLBAR_POSITION_COLOR);
+        }
+        return;
+    }
+
     if (items <= 1 || items <= visible_items) {
         ui_components_box_draw(x, y, x + width, y + height, SCROLLBAR_INACTIVE_COLOR);
     } else {
@@ -205,6 +375,17 @@ void ui_components_dialog_draw (int width, int height) {
     int y0 = DISPLAY_CENTER_Y - (height / 2);
     int x1 = DISPLAY_CENTER_X + (width / 2);
     int y1 = DISPLAY_CENTER_Y + (height / 2);
+
+    const ui_theme_t *th = ui_theme();
+    if (th->modern) {
+        int r = th->radius + 4;
+        ui_components_rounded_box_draw(x0 - 8, y0 - 8, x1 + 8, y1 + 8, r, DIALOG_BG_COLOR);
+        ui_components_rounded_outline_draw(x0 - 8, y0 - 8, x1 + 8, y1 + 8, r, 1, th->panel_edge);
+        if (th->gradient_background) {
+            ui_components_box_draw(x0 - 8 + r, y0 - 7, x1 + 8 - r, y0 - 6, th->panel_shine);
+        }
+        return;
+    }
 
     ui_components_border_draw(x0, y0, x1, y1);
     ui_components_box_draw(x0, y0, x1, y1, DIALOG_BG_COLOR);
@@ -339,6 +520,38 @@ void ui_components_actions_bar_text_draw (menu_font_type_t style, rdpq_align_t a
  * @param width Width of each tab.
  */
 void ui_components_tabs_draw(const char **text, int count, int selected, float width ) {
+    if (ui_theme()->modern) {
+        static float anim_x = -1000.0f;
+        const ui_theme_t *th = ui_theme();
+        float x0 = VISIBLE_AREA_X0;
+        float total = width * count;
+        float target = x0 + width * (selected < 0 ? 0 : selected);
+        if (anim_x < x0 - 1.0f || anim_x > x0 + total) {
+            anim_x = target;
+        }
+        anim_x = ui_theme_ease(anim_x, target);
+
+        ui_components_rounded_box_draw((int) x0, OVERSCAN_HEIGHT - 2, (int) (x0 + total), OVERSCAN_HEIGHT + TAB_HEIGHT + 1, 11, th->tab_inactive_bg);
+        if (selected >= 0 && selected < count) {
+            int px0 = (int) anim_x + 2;
+            int px1 = (int) (anim_x + width) - 2;
+            ui_components_rounded_box_draw(px0, OVERSCAN_HEIGHT, px1, OVERSCAN_HEIGHT + TAB_HEIGHT - 1, 9, th->tab_active_bg);
+            ui_components_rounded_outline_draw(px0, OVERSCAN_HEIGHT, px1, OVERSCAN_HEIGHT + TAB_HEIGHT - 1, 9, 1, th->tab_active_border);
+        }
+
+        rdpq_textparms_t parms = {
+            .width = width,
+            .height = 24,
+            .align = ALIGN_CENTER,
+            .wrap = WRAP_NONE
+        };
+        for (int i = 0; i < count; i++) {
+            parms.style_id = (i == selected) ? STL_DEFAULT : STL_GRAY;
+            rdpq_text_print(&parms, FNT_DEFAULT, x0 + width * i, OVERSCAN_HEIGHT, text[i]);
+        }
+        return;
+    }
+
     float starting_x = VISIBLE_AREA_X0;
 
     float x = starting_x;

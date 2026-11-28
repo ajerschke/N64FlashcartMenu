@@ -77,6 +77,9 @@ typedef struct {
     /** @brief Enable viewing the full ROM description (when available) via a dedicated scrollable screen */
     bool show_full_rom_descriptions;
 
+    /** @brief UI theme (see ui_theme_id_t). */
+    int ui_theme;
+
 #ifdef FEATURE_AUTOLOAD_ROM_ENABLED
     /** @brief Enable the ability to bypass the menu and instantly load a ROM on power and reset button */
     bool rom_autoload_enabled;

@@ -7,6 +7,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <math.h>
 
 #include "../ui_components.h"
 #include "constants.h"
@@ -380,13 +381,87 @@ void ui_components_background_replace_image(surface_t *image) {
 /**
  * @brief Draw the background image or clear the screen if not available.
  */
+#define GRADIENT_W  (80)
+#define GRADIENT_H  (60)
+
+static surface_t gradient_surface;
+static bool gradient_ready = false;
+static int gradient_theme = -1;
+
+static void gradient_build(const ui_theme_t *th) {
+    if (!gradient_ready) {
+        gradient_surface = surface_alloc(FMT_RGBA16, GRADIENT_W, GRADIENT_H);
+        gradient_ready = (gradient_surface.buffer != NULL);
+        if (!gradient_ready) {
+            return;
+        }
+    }
+
+    // Three soft colour blobs over a dark base (positions and radii in 0..1 screen space).
+    static const float blob_x[3] = { 0.16f, 0.90f, 0.58f };
+    static const float blob_y[3] = { 0.20f, 0.28f, 1.02f };
+    static const float blob_r[3] = { 0.78f, 0.70f, 0.85f };
+
+    uint16_t *px = (uint16_t *) gradient_surface.buffer;
+    int stride = gradient_surface.stride / 2;
+    for (int y = 0; y < GRADIENT_H; y++) {
+        float fy = (y + 0.5f) / GRADIENT_H;
+        for (int x = 0; x < GRADIENT_W; x++) {
+            float fx = (x + 0.5f) / GRADIENT_W;
+            float r = th->gradient[0].r, g = th->gradient[0].g, b = th->gradient[0].b;
+            for (int i = 0; i < 3; i++) {
+                float dx = (fx - blob_x[i]) * 1.333f;
+                float dy = fy - blob_y[i];
+                float d = sqrtf(dx * dx + dy * dy) / blob_r[i];
+                if (d < 1.0f) {
+                    float w = 1.0f - d;
+                    w = w * w * (3.0f - 2.0f * w) * 0.92f;
+                    r += (th->gradient[i + 1].r - r) * w;
+                    g += (th->gradient[i + 1].g - g) * w;
+                    b += (th->gradient[i + 1].b - b) * w;
+                }
+            }
+            // Darken towards the bottom so the actions bar stays readable.
+            float shade = 0.80f - 0.25f * fy * fy;
+            px[y * stride + x] = color_to_packed16(RGBA32(
+                (uint8_t) (r * shade), (uint8_t) (g * shade), (uint8_t) (b * shade), 0xFF
+            ));
+        }
+    }
+    gradient_theme = th->id;
+}
+
+static bool gradient_draw(void) {
+    const ui_theme_t *th = ui_theme();
+    if (!th->gradient_background) {
+        return false;
+    }
+    if (!gradient_ready || gradient_theme != (int) th->id) {
+        gradient_build(th);
+        if (!gradient_ready) {
+            return false;
+        }
+    }
+    rdpq_mode_push();
+        rdpq_set_mode_standard();
+        rdpq_mode_filter(FILTER_BILINEAR);
+        rdpq_mode_dithering(DITHER_SQUARE_SQUARE);
+        rdpq_tex_blit(&gradient_surface, 0, 0, &(rdpq_blitparms_t) {
+            .scale_x = (float) DISPLAY_WIDTH / GRADIENT_W,
+            .scale_y = (float) DISPLAY_HEIGHT / GRADIENT_H,
+        });
+    rdpq_mode_pop();
+    return true;
+}
+
 void ui_components_background_draw(void) {
+    ui_theme_tick();
     if (background) {
         poll_cache_restore(background);
     }
     if (background && background->image_display_list) {
         rspq_block_run(background->image_display_list);
-    } else {
+    } else if (!gradient_draw()) {
         rdpq_clear(BACKGROUND_EMPTY_COLOR);
     }
 }

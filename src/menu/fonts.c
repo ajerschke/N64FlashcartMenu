@@ -28,6 +28,17 @@ static void load_default_font (char *custom_font_path) {
 }
 
 
+void fonts_apply_theme (const color_t *colors) {
+    rdpq_font_t *font = (rdpq_font_t *) rdpq_text_get_font(FNT_DEFAULT);
+    if (font == NULL || colors == NULL) {
+        return;
+    }
+    for (int style = STL_DEFAULT; style <= STL_GRAY; style++) {
+        rdpq_font_style(font, style, &((rdpq_fontstyle_t) { .color = colors[style] }));
+    }
+}
+
+
 void fonts_init (char *custom_font_path) {
     load_default_font(custom_font_path);
 }
