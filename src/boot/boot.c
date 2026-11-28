@@ -148,7 +148,15 @@ void boot (boot_params_t *params) {
         cpu_io_write(&ipl3_dst[i], io_read((uint32_t) (&ipl3_src[i])));
     }
 
-    bool cheats_installed = cheats_install(cic_type, params->cheat_list);
+    cheats_igr_t igr = {
+        .enabled = params->igr_enabled,
+        .tv_type = (params->tv_type & 0x03),
+        .version = (params->tv_type == BOOT_TV_TYPE_PAL) ? 6
+                 : (params->tv_type == BOOT_TV_TYPE_NTSC) ? 1
+                 : (params->tv_type == BOOT_TV_TYPE_MPAL) ? 4
+                 : 0,
+    };
+    bool cheats_installed = cheats_install(cic_type, params->cheat_list, &igr);
 
     register uint32_t clear_rdram asm ("s1");
     register uint32_t skip_rdram_reset asm ("a0");

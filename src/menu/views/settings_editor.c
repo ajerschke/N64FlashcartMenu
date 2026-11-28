@@ -35,6 +35,11 @@ static void set_ui_theme_type (menu_t *menu, void *arg) {
     settings_save(&menu->settings);
 }
 
+static void set_igr_type (menu_t *menu, void *arg) {
+    menu->settings.igr_enabled = (bool)(uintptr_t)(arg);
+    settings_save(&menu->settings);
+}
+
 static void set_screensaver_type (menu_t *menu, void *arg) {
     menu->settings.screensaver_minutes = (int)(uintptr_t)(arg);
     settings_save(&menu->settings);
@@ -234,6 +239,19 @@ static component_context_menu_t set_ui_theme_type_context_menu = {
         {.text = "Liquid Glass", .action = set_ui_theme_type, .arg = (void *)(uintptr_t)(UI_THEME_GLASS) },
         {.text = "Console Light", .action = set_ui_theme_type, .arg = (void *)(uintptr_t)(UI_THEME_CONSOLE_LIGHT) },
         {.text = "Console Dark", .action = set_ui_theme_type, .arg = (void *)(uintptr_t)(UI_THEME_CONSOLE_DARK) },
+        COMPONENT_CONTEXT_MENU_LIST_END,
+    }
+};
+
+static int get_igr_current_selection (menu_t *menu) {
+    return menu->settings.igr_enabled ? 0 : 1;
+}
+
+static component_context_menu_t set_igr_type_context_menu = {
+    .get_default_selection = get_igr_current_selection,
+    .list = {
+        {.text = "On", .action = set_igr_type, .arg = (void *)(uintptr_t)(true) },
+        {.text = "Off", .action = set_igr_type, .arg = (void *)(uintptr_t)(false) },
         COMPONENT_CONTEXT_MENU_LIST_END,
     }
 };
@@ -533,6 +551,8 @@ static const settings_row_t beta_settings[] = {
 #endif
 
 static const settings_row_t system_settings[] = {
+    { "In-Game Reset (L+R+Z+Start)", &set_igr_type_context_menu, NULL, NULL,
+      "Experimental: hold L+R+Z+Start in a game to return to the menu. Needs an Expansion Pak. Turn off if a game misbehaves." },
     { "PAL60 Mode", &set_pal60_type_context_menu, NULL, NULL,
       "Warning: PAL60 may darken the display; edit menu/config.ini to recover." },
 #ifdef FEATURE_AUTOLOAD_ROM_ENABLED

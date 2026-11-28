@@ -38,6 +38,7 @@ typedef struct {
     bool detect_cic_seed; /**< Flag to detect CIC seed */
     uint32_t *cheat_list; /**< Pointer to the cheat list */
     bool clear_rdram; /**< Zero RDRAM before handing off to IPL3 */
+    bool igr_enabled; /**< Install the in-game reset (L+R+Z+Start returns to the menu) */
 } boot_params_t;
 
 /**

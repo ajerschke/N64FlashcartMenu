@@ -8,6 +8,21 @@
 #include "boot_io.h"
 #include "cheats.h"
 #include "vr4300_asm.h"
+#include "reboot.h"
+
+/* In-game reset routine (igr.S) and its data words. */
+extern uint32_t igr_start[] __attribute__((section(".text")));
+extern uint32_t igr_tv_type[] __attribute__((section(".text")));
+extern uint32_t igr_version[] __attribute__((section(".text")));
+extern uint32_t igr_reboot_entry[] __attribute__((section(".text")));
+extern uint32_t igr_reboot_words[] __attribute__((section(".text")));
+extern uint32_t igr_reboot_offset[] __attribute__((section(".text")));
+extern uint32_t igr_entry[] __attribute__((section(".text")));
+extern uint32_t igr_end[] __attribute__((section(".text")));
+extern uint32_t reboot __attribute__((section(".text")));
+
+#define IGR_COMBO_HI    (0x30)  /* Z (0x20) + Start (0x10) in the high button byte */
+#define IGR_COMBO_LO    (0x30)  /* L (0x20) + R (0x10) in the low button byte */
 
 #define HIT_INVALIDATE_I ((4 << 2) | 0)
 #define HIT_WRITE_BACK_D ((6 << 2) | 1)
@@ -206,9 +221,14 @@ static void cheats_update_cache (volatile void *start, volatile void *end) {
  * @param cheat_list Pointer to the cheat list.
  * @return true if successful, false otherwise.
  */
-bool cheats_install (cic_type_t cic_type, uint32_t *cheat_list) {
+bool cheats_install (cic_type_t cic_type, uint32_t *cheat_list, const cheats_igr_t *igr) {
+    static uint32_t empty_list[2] = { 0, 0 };
+    bool use_igr = (igr && igr->enabled);
     if (!cheat_list) {
-        return false;
+        if (!use_igr) {
+            return false;
+        }
+        cheat_list = empty_list;
     }
 
     io32_t *engine_start = (io32_t *)(ENGINE_TEMPORARY_ADDRESS);
@@ -268,6 +288,72 @@ bool cheats_install (cic_type_t cic_type, uint32_t *cheat_list) {
 
     // Return from the exception
     *engine_p++ = I_ERET();
+
+    // In-game reset check: runs on every exception. Reads controller 1 from PIF RAM
+    // (libultra layout "FF 01 04 01 b0 b1 .." or the unpadded "01 04 01 b0 b1 ..") while
+    // the SI is idle, and jumps to the reset routine when L+R+Z+Start are held.
+    io32_t *igr_scratch_lui = NULL, *igr_restore_lui = NULL;
+    io32_t *igr_jumps[2] = { NULL, NULL };
+    io32_t *igr_done_branches[16];
+    int igr_done_count = 0;
+    if (use_igr) {
+        #define IGR_DONE_BRANCH(rs, rt) do { igr_done_branches[igr_done_count++] = engine_p; *engine_p++ = I_BNE(rs, rt, 0); *engine_p++ = I_NOP(); } while (0)
+        igr_scratch_lui = engine_p;
+        *engine_p++ = I_NOP(); // lui k0, scratch (patched)
+        *engine_p++ = I_NOP(); // sw t0
+        *engine_p++ = I_NOP(); // sw t1
+        *engine_p++ = I_LUI(REG_K1, 0xA480);
+        *engine_p++ = I_LW(REG_K1, 0x0018, REG_K1);
+        *engine_p++ = I_ANDI(REG_K1, REG_K1, 3);
+        IGR_DONE_BRANCH(REG_K1, REG_ZERO);
+        *engine_p++ = I_LUI(REG_K1, 0xBFC0);
+        *engine_p++ = I_LW(REG_T0, 0x07C0, REG_K1);
+        *engine_p++ = I_LW(REG_T1, 0x07C4, REG_K1);
+        // Layout A: word0 == 0xFF010401, buttons in the upper half of word1.
+        *engine_p++ = I_LUI(REG_K1, 0xFF01);
+        *engine_p++ = I_ORI(REG_K1, REG_K1, 0x0401);
+        io32_t *to_layout_b = engine_p;
+        *engine_p++ = I_BNE(REG_T0, REG_K1, 0);
+        *engine_p++ = I_NOP();
+        *engine_p++ = I_ORI(REG_K0, REG_ZERO, IGR_COMBO_HI);
+        *engine_p++ = I_SRL(REG_K1, REG_T1, 24);
+        *engine_p++ = I_ANDI(REG_K1, REG_K1, IGR_COMBO_HI);
+        IGR_DONE_BRANCH(REG_K1, REG_K0);
+        *engine_p++ = I_ORI(REG_K0, REG_ZERO, IGR_COMBO_LO);
+        *engine_p++ = I_SRL(REG_K1, REG_T1, 16);
+        *engine_p++ = I_ANDI(REG_K1, REG_K1, IGR_COMBO_LO);
+        IGR_DONE_BRANCH(REG_K1, REG_K0);
+        igr_jumps[0] = engine_p;
+        *engine_p++ = I_NOP(); // j igr (patched)
+        *engine_p++ = I_NOP();
+        // Layout B: (word0 >> 8) == 0x010401, buttons are the last byte of word0 and the first of word1.
+        *to_layout_b = I_BNE(REG_T0, REG_K1, (int16_t) (engine_p - to_layout_b - 1));
+        *engine_p++ = I_SRL(REG_K1, REG_T0, 8);
+        *engine_p++ = I_LUI(REG_K0, 0x0001);
+        *engine_p++ = I_ORI(REG_K0, REG_K0, 0x0401);
+        IGR_DONE_BRANCH(REG_K1, REG_K0);
+        *engine_p++ = I_ORI(REG_K0, REG_ZERO, IGR_COMBO_HI);
+        *engine_p++ = I_ANDI(REG_K1, REG_T0, IGR_COMBO_HI);
+        IGR_DONE_BRANCH(REG_K1, REG_K0);
+        *engine_p++ = I_ORI(REG_K0, REG_ZERO, IGR_COMBO_LO);
+        *engine_p++ = I_SRL(REG_K1, REG_T1, 24);
+        *engine_p++ = I_ANDI(REG_K1, REG_K1, IGR_COMBO_LO);
+        IGR_DONE_BRANCH(REG_K1, REG_K0);
+        igr_jumps[1] = engine_p;
+        *engine_p++ = I_NOP(); // j igr (patched)
+        *engine_p++ = I_NOP();
+        // Done: restore t0/t1.
+        for (int i = 0; i < igr_done_count; i++) {
+            io32_t *b = igr_done_branches[i];
+            uint32_t raw = *b;
+            *b = (raw & 0xFFFF0000) | ((uint16_t) (int16_t) (engine_p - b - 1));
+        }
+        igr_restore_lui = engine_p;
+        *engine_p++ = I_NOP(); // lui k0, scratch (patched)
+        *engine_p++ = I_NOP(); // lw t0
+        *engine_p++ = I_NOP(); // lw t1
+        #undef IGR_DONE_BRANCH
+    }
 
     cheat_entry_t cheat;
 
@@ -364,6 +450,41 @@ bool cheats_install (cic_type_t cic_type, uint32_t *cheat_list) {
 
     *engine_p++ = I_J(RELOCATED_EXCEPTION_HANDLER_ADDRESS);
     *engine_p++ = I_NOP();
+
+    if (use_igr) {
+        // Scratch words for t0/t1, then the reset routine with its data and the reboot stub.
+        uint32_t final_base = (uint32_t) (final_engine_address);
+        uint32_t scratch = final_base + ((uint32_t) (engine_p - engine_start) * 4);
+        *engine_p++ = 0;
+        *engine_p++ = 0;
+
+        igr_scratch_lui[0] = I_LUI(REG_K0, A_BASE(scratch));
+        igr_scratch_lui[1] = I_SW(REG_T0, A_OFFSET(scratch), REG_K0);
+        igr_scratch_lui[2] = I_SW(REG_T1, A_OFFSET(scratch + 4), REG_K0);
+        igr_restore_lui[0] = I_LUI(REG_K0, A_BASE(scratch));
+        igr_restore_lui[1] = I_LW(REG_T0, A_OFFSET(scratch), REG_K0);
+        igr_restore_lui[2] = I_LW(REG_T1, A_OFFSET(scratch + 4), REG_K0);
+
+        uint32_t igr_address = final_base + ((uint32_t) (engine_p - engine_start) * 4);
+        uint32_t igr_entry_address = igr_address + (uint32_t) (igr_entry - igr_start) * 4;
+        igr_jumps[0][0] = I_J(igr_entry_address);
+        igr_jumps[1][0] = I_J(igr_entry_address);
+
+        size_t igr_words = (size_t) (igr_end - igr_start);
+        io32_t *igr_p = engine_p;
+        for (size_t i = 0; i < igr_words; i++) {
+            *engine_p++ = igr_start[i];
+        }
+        size_t reboot_words = (size_t) (&reboot_size) / sizeof(uint32_t);
+        igr_p[igr_tv_type - igr_start] = igr->tv_type;
+        igr_p[igr_version - igr_start] = igr->version;
+        igr_p[igr_reboot_entry - igr_start] = (uint32_t) (&reboot);
+        igr_p[igr_reboot_words - igr_start] = reboot_words;
+        igr_p[igr_reboot_offset - igr_start] = igr_words * 4;
+        for (size_t i = 0; i < reboot_words; i++) {
+            *engine_p++ = (&reboot_start)[i];
+        }
+    }
 
     uint32_t j_engine_from_handler = I_J((uint32_t)(final_engine_address));
 

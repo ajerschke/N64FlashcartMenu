@@ -8,6 +8,7 @@
 #include "../ui_components/constants.h"
 #include "views.h"
 #include "browser_carousel.h"
+#include <libcart/cart.h>
 #include <string.h>
 
 static bool show_extra_info_message = false;
@@ -1243,6 +1244,10 @@ static void load (menu_t *menu) {
     }
 
     menu->boot_params->clear_rdram = menu->load.rom_info.settings.clear_rdram_enabled;
+
+    // In-game reset uses the cheat engine's memory, so it needs the Expansion Pak, and the
+    // reset routine talks to the SummerCart64.
+    menu->boot_params->igr_enabled = menu->settings.igr_enabled && is_memory_expanded() && (cart_type == CART_SC);
 }
 
 /**

@@ -7,6 +7,7 @@
 #ifndef CHEATS_H__
 #define CHEATS_H__
 
+#include <stdbool.h>
 #include <stdint.h>
 #include "cic.h"
 
@@ -20,6 +21,13 @@
  * @param cheat_list A pointer to an array of cheats to be installed.
  * @return true if the cheats were successfully installed, false otherwise.
  */
-bool cheats_install(cic_type_t cic_type, uint32_t *cheat_list);
+/** @brief Optional in-game reset (L+R+Z+Start returns to the menu, SummerCart64 only). */
+typedef struct {
+    bool enabled;       /**< Install the in-game reset check */
+    uint32_t tv_type;   /**< TV type passed to the bootloader IPL3 (s4) */
+    uint32_t version;   /**< Console version passed to IPL3 (s7) */
+} cheats_igr_t;
+
+bool cheats_install(cic_type_t cic_type, uint32_t *cheat_list, const cheats_igr_t *igr);
 
 #endif // CHEATS_H__

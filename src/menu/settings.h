@@ -89,6 +89,9 @@ typedef struct {
     /** @brief Minutes without input before the screen saver starts (0 = off). */
     int screensaver_minutes;
 
+    /** @brief In-game reset: L+R+Z+Start returns to the menu (experimental). */
+    bool igr_enabled;
+
 #ifdef FEATURE_AUTOLOAD_ROM_ENABLED
     /** @brief Enable the ability to bypass the menu and instantly load a ROM on power and reset button */
     bool rom_autoload_enabled;

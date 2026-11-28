@@ -1035,7 +1035,7 @@ bool browser_carousel_process (menu_t *menu) {
         return true;
     }
 
-    if (continue_focus && continue_avail) {
+    if (continue_focus && continue_avail && group_total > 0) {
         if (menu->actions.enter) {
             menu->load.load_history_id = 0;
             menu->load.load_favorite_id = -1;
@@ -1280,7 +1280,10 @@ void browser_carousel_draw (menu_t *menu) {
     int groups = tiles ? group_total : 0;
     int gsel = current_group(menu);
     if (gsel < 0) gsel = 0;
-    int off = continue_avail ? 1 : 0;
+    if (groups == 0) {
+        continue_focus = false;     // empty folder: just say so
+    }
+    int off = (continue_avail && groups > 0) ? 1 : 0;
     int entries = groups + off;                     // visual items
     int sel = (continue_focus && off) ? 0 : gsel + off;
 
