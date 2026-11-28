@@ -7,6 +7,7 @@
 #include "utils/fs.h"
 #include "../ui_components/constants.h"
 #include "views.h"
+#include "browser_carousel.h"
 #include <string.h>
 
 static bool show_extra_info_message = false;
@@ -901,6 +902,74 @@ static void process (menu_t *menu) {
     }
 }
 
+static void draw_console_details (menu_t *menu) {
+    const ui_theme_t *th = ui_theme();
+    char name[128];
+    snprintf(name, sizeof(name), "%s", rom_filename ? rom_filename : "");
+    char *dot = strrchr(name, '.');
+    if (dot && dot != name) {
+        *dot = '\0';
+    }
+
+    rdpq_text_print(&(rdpq_textparms_t) { .style_id = STL_GRAY, .width = 300, .height = 20, .wrap = WRAP_NONE },
+        FNT_DEFAULT, 40, 30, "N64 game");
+
+    // Large cover on the left.
+    surface_t *img = (boxart && !boxart->loading) ? boxart->image : NULL;
+    browser_carousel_cover_draw(name, ENTRY_TYPE_ROM, img, 40, 62, 264, 198, 16);
+
+    // Title and details on the right.
+    int rx = 326;
+    int rw = DISPLAY_WIDTH - 40 - rx;
+    rdpq_text_printn(&(rdpq_textparms_t) { .style_id = STL_BLUE, .width = rw, .height = 40, .wrap = WRAP_WORD },
+        FNT_DEFAULT, rx, 64, name, strlen(name));
+
+    const char *labels[] = { "Save type", "Region", "Expansion Pak", "Rumble Pak", "Transfer Pak", "Cheats", "Patches" };
+    const char *values[] = {
+        format_rom_save_type(rom_info_get_save_type(&menu->load.rom_info), menu->load.rom_info.features.controller_pak),
+        format_rom_tv_type(rom_info_get_tv_type(&menu->load.rom_info), menu->load.rom_info.features.region_free),
+        format_rom_expansion_pak_info(menu->load.rom_info.features.expansion_pak),
+        format_rom_pak_feature_info(menu->load.rom_info.features.rumble_pak),
+        format_rom_pak_feature_info(menu->load.rom_info.features.transfer_pak),
+        format_boolean_type(menu->load.rom_info.settings.cheats_enabled),
+        format_boolean_type(menu->load.rom_info.settings.patches_enabled),
+    };
+    int y = 112;
+    for (int i = 0; i < 7; i++) {
+        rdpq_text_print(&(rdpq_textparms_t) { .style_id = STL_GRAY, .width = 130, .height = 22, .wrap = WRAP_NONE },
+            FNT_DEFAULT, rx, y, labels[i]);
+        rdpq_text_print(&(rdpq_textparms_t) { .style_id = STL_DEFAULT, .width = rw - 130, .height = 22, .wrap = WRAP_ELLIPSES },
+            FNT_DEFAULT, rx + 130, y, values[i]);
+        y += 21;
+    }
+
+    // Description under the cover.
+    const char *description = format_rom_description(menu);
+    if (description && description[0]) {
+        rdpq_text_printn(&(rdpq_textparms_t) { .style_id = STL_GRAY, .width = DISPLAY_WIDTH - 80, .height = 54, .wrap = WRAP_WORD },
+            FNT_DEFAULT, 40, 276, description, strlen(description));
+    }
+
+    // Start button.
+    int bx0 = 40, bx1 = 330, by0 = 340, by1 = 384;
+    ui_components_rounded_box_draw(bx0 + 1, by0 + 3, bx1 + 1, by1 + 3, 22, RGBA32(0x00, 0x00, 0x00, 0x28));
+    ui_components_rounded_box_draw(bx0, by0, bx1, by1, 22, th->progressbar_done);
+    ui_components_rounded_outline_draw(bx0 - 6, by0 - 6, bx1 + 6, by1 + 6, 28, 3, ui_theme_focus_color());
+    rdpq_text_print(&(rdpq_textparms_t) { .style_id = STL_WHITE, .width = bx1 - bx0, .height = by1 - by0, .align = ALIGN_CENTER, .valign = VALIGN_CENTER, .wrap = WRAP_NONE },
+        FNT_DEFAULT, bx0, by0, "A   Start game");
+
+    int sx0 = 350, sx1 = DISPLAY_WIDTH - 40;
+    ui_components_rounded_box_draw(sx0 + 1, by0 + 3, sx1 + 1, by1 + 3, 22, RGBA32(0x00, 0x00, 0x00, 0x20));
+    ui_components_rounded_box_draw(sx0, by0, sx1, by1, 22, th->panel_top);
+    rdpq_text_print(&(rdpq_textparms_t) { .style_id = STL_DEFAULT, .width = sx1 - sx0, .height = by1 - by0, .align = ALIGN_CENTER, .valign = VALIGN_CENTER, .wrap = WRAP_NONE },
+        FNT_DEFAULT, sx0, by0, "R   Options");
+
+    ui_components_box_draw(40, LAYOUT_ACTIONS_SEPARATOR_Y + 1, DISPLAY_WIDTH - 40, LAYOUT_ACTIONS_SEPARATOR_Y + 2, th->separator);
+    ui_components_actions_bar_text_draw(STL_DEFAULT, ALIGN_LEFT, VALIGN_TOP, "A: Start\nB: Back\n");
+    ui_components_actions_bar_text_draw(STL_DEFAULT, ALIGN_CENTER, VALIGN_TOP, "Start: Adv. Info\n◀ Change image ▶\n");
+    ui_components_actions_bar_text_draw(STL_DEFAULT, ALIGN_RIGHT, VALIGN_TOP, "L|Z: Extra Info\nR: Options\n");
+}
+
 static void draw (menu_t *menu, surface_t *d) {
     rdpq_attach(d, NULL);
 
@@ -910,6 +979,9 @@ static void draw (menu_t *menu, surface_t *d) {
         ui_components_loader_draw(0.0f, NULL);
     } else {
 #endif
+        if (browser_carousel_active()) {
+            draw_console_details(menu);
+        } else {
         ui_components_layout_draw();
 
         ui_components_main_text_draw(
@@ -978,6 +1050,7 @@ static void draw (menu_t *menu, surface_t *d) {
 
         if (boxart != NULL) {
             ui_components_boxart_draw(boxart);
+        }
         }
 
         if (show_extra_info_message) {

@@ -76,6 +76,7 @@ SRCS = \
 	menu/ui_components/theme.c \
 	menu/usb_comm.c \
 	menu/views/browser.c \
+	menu/views/browser_carousel.c \
 	menu/views/credits.c \
 	menu/views/datel_code_editor.c \
 	menu/views/error.c \

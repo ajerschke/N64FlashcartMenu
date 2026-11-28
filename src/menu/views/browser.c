@@ -11,6 +11,7 @@
 #include "../ui_components/constants.h"
 #include "../zip_entry_count.h"
 #include "utils/fs.h"
+#include "browser_carousel.h"
 #include "views.h"
 #include "../sound.h"
 
@@ -566,6 +567,10 @@ static void process (menu_t *menu) {
         return;
     }
 
+    if (browser_carousel_process(menu)) {
+        return;
+    }
+
     int scroll_speed = menu->actions.go_fast ? 10 : 1;
 
     if (menu->browser.entries > 1) {
@@ -692,6 +697,14 @@ static void draw (menu_t *menu, surface_t *d) {
 
     ui_components_background_draw();
 
+    if (browser_carousel_active()) {
+        browser_carousel_draw(menu);
+        ui_components_context_menu_draw(menu->browser.archive ? &archive_context_menu : &entry_context_menu);
+        ui_components_context_menu_draw(&settings_context_menu);
+        rdpq_detach_show();
+        return;
+    }
+
     ui_components_tabs_common_draw(0);
 
     ui_components_layout_draw_tabbed();
@@ -804,6 +817,10 @@ void view_browser_init (menu_t *menu) {
 
 void view_browser_display (menu_t *menu, surface_t *display) {
     process(menu);
+
+    if (menu->next_mode != MENU_MODE_BROWSER) {
+        browser_carousel_suspend();
+    }
 
     draw(menu, display);
 }

@@ -23,6 +23,7 @@ static void load_default_font (char *custom_font_path) {
     rdpq_font_style(default_font, STL_ORANGE, &((rdpq_fontstyle_t) { .color = RGBA32(0xFF, 0x99, 0x00, 0xFF) }));
     rdpq_font_style(default_font, STL_RED, &((rdpq_fontstyle_t) { .color = RGBA32(0xFF, 0x40, 0x40, 0xFF) }));
     rdpq_font_style(default_font, STL_GRAY, &((rdpq_fontstyle_t) { .color = RGBA32(0xA0, 0xA0, 0xA0, 0xFF) }));
+    rdpq_font_style(default_font, STL_WHITE, &((rdpq_fontstyle_t) { .color = RGBA32(0xFF, 0xFF, 0xFF, 0xFF) }));
 
     rdpq_text_register_font(FNT_DEFAULT, default_font);
 }
@@ -36,6 +37,7 @@ void fonts_apply_theme (const color_t *colors, color_t outline) {
     for (int style = STL_DEFAULT; style <= STL_GRAY; style++) {
         rdpq_font_style(font, style, &((rdpq_fontstyle_t) { .color = colors[style], .outline_color = outline }));
     }
+    rdpq_font_style(font, STL_WHITE, &((rdpq_fontstyle_t) { .color = RGBA32(0xFF, 0xFF, 0xFF, 0xFF), .outline_color = RGBA32(0x00, 0x00, 0x00, 0xFF) }));
 }
 
 
