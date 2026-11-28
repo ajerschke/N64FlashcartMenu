@@ -128,6 +128,7 @@ static void menu_init (boot_params_t *boot_params) {
     fonts_init(path_get(path));
     path_pop(path);
 
+    ui_theme_set_animation_fps(menu->settings.animation_fps);
     ui_theme_set((ui_theme_id_t) menu->settings.ui_theme);
 
     // path_push(path, MENU_CUSTOM_BGM_FILE);

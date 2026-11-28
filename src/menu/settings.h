@@ -80,6 +80,9 @@ typedef struct {
     /** @brief UI theme (see ui_theme_id_t). */
     int ui_theme;
 
+    /** @brief Frame rate for the animated console themes (30 or 60). */
+    int animation_fps;
+
 #ifdef FEATURE_AUTOLOAD_ROM_ENABLED
     /** @brief Enable the ability to bypass the menu and instantly load a ROM on power and reset button */
     bool rom_autoload_enabled;

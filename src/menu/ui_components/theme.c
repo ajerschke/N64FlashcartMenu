@@ -167,6 +167,17 @@ static const char *theme_names[UI_THEME_COUNT] = {
 
 static const ui_theme_t *current = &themes[UI_THEME_CLASSIC];
 static uint32_t frame_counter = 0;
+static int animation_fps = 60;
+
+static void apply_fps_limit (void) {
+    // The console themes animate a lot; give them up to 60 fps if wanted.
+    display_set_fps_limit((current->pulsing_focus && animation_fps == 60) ? 60.0f : 30.0f);
+}
+
+void ui_theme_set_animation_fps(int fps) {
+    animation_fps = (fps == 30) ? 30 : 60;
+    apply_fps_limit();
+}
 
 const ui_theme_t *ui_theme(void) {
     return current;
@@ -188,8 +199,7 @@ void ui_theme_set(ui_theme_id_t id) {
         id = UI_THEME_CLASSIC;
     }
     current = &themes[id];
-    // The console themes animate a lot; give them the full 60 fps.
-    display_set_fps_limit(current->pulsing_focus ? 60.0f : 30.0f);
+    apply_fps_limit();
     fonts_apply_theme(current->text, current->text_outline);
 }
 

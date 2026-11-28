@@ -23,6 +23,7 @@ static settings_t init = {
     .soundfx_enabled = false,
     .bgm_enabled = false,
     .ui_theme = 1, /* UI_THEME_GLASS */
+    .animation_fps = 60,
     .bgm_track = BGM_TRACK_FLYING_DREAMS,
 #ifdef FEATURE_AUTOLOAD_ROM_ENABLED
     .rom_autoload_enabled = false,
@@ -93,6 +94,7 @@ void settings_load (settings_t *settings) {
     settings->rumble_enabled = ini_get_bool(ini, "menu_beta_flag", "rumble_enabled", init.rumble_enabled);
     settings->show_full_rom_descriptions = ini_get_bool(ini, "menu", "show_full_rom_descriptions", init.show_full_rom_descriptions);
     settings->ui_theme = ini_get_int(ini, "menu", "ui_theme", init.ui_theme);
+    settings->animation_fps = (ini_get_int(ini, "menu", "animation_fps", init.animation_fps) == 30) ? 30 : 60;
 
     ini_free(ini);
 }
@@ -129,6 +131,7 @@ void settings_save (settings_t *settings) {
     ini_set_bool(ini, "menu", "wrap_file_list_scrolling", settings->wrap_file_list_scrolling);
     ini_set_bool(ini, "menu", "show_full_rom_descriptions", settings->show_full_rom_descriptions);
     ini_set_int(ini, "menu", "ui_theme", settings->ui_theme);
+    ini_set_int(ini, "menu", "animation_fps", settings->animation_fps);
     // ini_set_bool(ini, "menu_beta_flag", "rumble_enabled", settings->rumble_enabled);
 
     if (!ini_save(ini, settings_path)) {

@@ -74,6 +74,9 @@ ui_theme_id_t ui_theme_get_id(void);
 /** @brief Switch theme (also updates font colors). Invalid ids fall back to classic. */
 void ui_theme_set(ui_theme_id_t id);
 
+/** @brief Preferred frame rate for animated themes (30 or 60); applied immediately. */
+void ui_theme_set_animation_fps(int fps);
+
 /** @brief Human readable theme name. */
 const char *ui_theme_name(ui_theme_id_t id);
 
