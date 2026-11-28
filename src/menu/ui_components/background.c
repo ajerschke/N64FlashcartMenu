@@ -422,7 +422,7 @@ static void gradient_build(const ui_theme_t *th) {
                 }
             }
             // Darken towards the bottom so the actions bar stays readable.
-            float shade = 0.80f - 0.25f * fy * fy;
+            float shade = 0.62f - 0.22f * fy * fy;
             px[y * stride + x] = color_to_packed16(RGBA32(
                 (uint8_t) (r * shade), (uint8_t) (g * shade), (uint8_t) (b * shade), 0xFF
             ));
@@ -449,6 +449,7 @@ static bool gradient_draw(void) {
         rdpq_tex_blit(&gradient_surface, 0, 0, &(rdpq_blitparms_t) {
             .scale_x = (float) DISPLAY_WIDTH / GRADIENT_W,
             .scale_y = (float) DISPLAY_HEIGHT / GRADIENT_H,
+            .filtering = true,
         });
     rdpq_mode_pop();
     return true;
