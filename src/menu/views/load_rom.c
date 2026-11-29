@@ -758,22 +758,20 @@ static component_context_menu_t set_patcher_options_menu = {
 
 static int get_rom_clear_rdram_current_selection (menu_t *menu);
 /**
- * Games that hang at boot with the in-game reset hook installed on real hardware
- * (works in emulators, so the cause is still unknown). The reset stays off for them.
+ * Games known not to work with the in-game reset hook. The reset stays off for them.
  */
+#if IGR_DIAG
 static bool igr_is_carmageddon (rom_info_t *rom_info) {
     return rom_info->game_code[1] == 'C' && rom_info->game_code[2] == 'D' &&
            strncmp(rom_info->title, "CARMAGEDDON", 11) == 0;
 }
+#endif
 
 static bool igr_known_incompatible (rom_info_t *rom_info) {
-#if IGR_DIAG
+    // Carmageddon 64 used to hang at boot on a PAL console because RDRAM was not
+    // re-initialized; fixed by keeping the engine in RSP IMEM during IPL3.
     (void) rom_info;
-    return false;   // diagnostic build: run the hook to record where it hangs
-#else
-    // Carmageddon 64 (NCDx): black screen after "Loading ROM" on a PAL console.
-    return igr_is_carmageddon(rom_info);
-#endif
+    return false;
 }
 
 static int get_rom_igr_current_selection (menu_t *menu);
@@ -1454,6 +1452,8 @@ static void load (menu_t *menu) {
     // reset routine talks to the SummerCart64.
     menu->boot_params->igr_enabled = menu->settings.igr_enabled && !menu->load.rom_info.settings.igr_disabled &&
                                      !igr_known_incompatible(&menu->load.rom_info) &&
+                                     // the hook's boot code is stored at 63 MiB in the cartridge SDRAM
+                                     (file_get_size(path_get(menu->load.rom_path)) <= 0x03F00000) &&
                                      is_memory_expanded() && (cart_type == CART_SC);
 #if IGR_DIAG
     if (igr_is_carmageddon(&menu->load.rom_info) && is_memory_expanded() && (cart_type == CART_SC)) {

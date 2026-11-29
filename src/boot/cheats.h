@@ -30,4 +30,7 @@ typedef struct {
 
 bool cheats_install(cic_type_t cic_type, uint32_t *cheat_list, const cheats_igr_t *igr);
 
+/** @brief True if the installed engine lives in RDRAM during IPL3 (RDRAM must not be reset or cleared). */
+bool cheats_need_rdram_preserved(void);
+
 #endif // CHEATS_H__

@@ -166,8 +166,9 @@ void boot (boot_params_t *params) {
     register uint32_t cic_seed asm ("s6");
     register uint32_t version asm ("s7");
 
-    clear_rdram = params->clear_rdram && !cheats_installed;
-    skip_rdram_reset = cheats_installed;
+    bool rdram_preserved = cheats_installed && cheats_need_rdram_preserved();
+    clear_rdram = params->clear_rdram && !rdram_preserved;
+    skip_rdram_reset = rdram_preserved;
     boot_device = (params->device_type & 0x01);
     tv_type = (params->tv_type & 0x03);
     reset_type = BOOT_RESET_TYPE_COLD;

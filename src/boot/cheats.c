@@ -43,6 +43,50 @@ extern uint32_t reboot __attribute__((section(".text")));
 #define ENGINE_TEMPORARY_ADDRESS (PATCHER_ADDRESS + 0x10000)
 #define DEFAULT_ENGINE_ADDRESS (0x807C5C00)
 
+/*
+ * With the in-game reset (SummerCart64 only) the patcher and the engine are stored in the
+ * cartridge SDRAM behind the game while IPL3 runs. IPL3 can then initialize RDRAM exactly
+ * like on a normal boot; skipping that (the classic cheat engine method) makes e.g.
+ * Carmageddon 64 hang on a PAL console. IPL3 clears both RSP memories before it jumps to
+ * the game, so they cannot be used. The patched IPL3 jumps to the patcher in cartridge
+ * space, which copies the engine into RDRAM and then starts the game.
+ */
+#define CART_PATCHER_ADDRESS    (0xB3F00000)
+#define CART_ENGINE_ADDRESS     (0xB3F01000)
+#define CART_AREA_MAX_BYTES     (0x3000)
+
+// physical PI addresses (io_read/io_write take PI bus addresses)
+#define SC64_REG_SCR            (0x1FFF0000)
+#define SC64_REG_DATA0          (0x1FFF0004)
+#define SC64_REG_DATA1          (0x1FFF0008)
+#define SC64_REG_KEY            (0x1FFF0010)
+#define SC64_CFG_ROM_WRITE      (1)
+
+static void sc64_set_config (uint32_t id, uint32_t value) {
+    io_write(SC64_REG_DATA0, id);
+    io_write(SC64_REG_DATA1, value);
+    io_write(SC64_REG_SCR, 'C');
+    while (io_read(SC64_REG_SCR) & (1u << 31));
+}
+
+static void sc64_write_cart (uint32_t address, io32_t *start, io32_t *end) {
+    io_write(SC64_REG_KEY, 0x00000000);
+    io_write(SC64_REG_KEY, 0x5F554E4C);
+    io_write(SC64_REG_KEY, 0x4F434B5F);
+    sc64_set_config(SC64_CFG_ROM_WRITE, 1);
+    for (io32_t *p = start; p < end; p++, address += 4) {
+        io_write(address & 0x1FFFFFFF, *p);
+    }
+    sc64_set_config(SC64_CFG_ROM_WRITE, 0);
+    io_write(SC64_REG_KEY, 0xFFFFFFFF);
+}
+
+static bool rdram_preserved = false;
+
+bool cheats_need_rdram_preserved (void) {
+    return rdram_preserved;
+}
+
 /** @brief Cheat structure */
 typedef struct {
     uint8_t type; /**< Cheat type */
@@ -106,7 +150,11 @@ static inline uint32_t cheats_calc_x106_xor(uint8_t seed, uint8_t offset) {
  * @param target The target address.
  * @return true if successful, false otherwise.
  */
-static bool cheats_patch_ipl3 (cic_type_t cic_type, io32_t *target) {
+#define PATCH_CHECK     (0)
+#define PATCH_JUMP      (1)
+#define PATCH_CART      (2)
+
+static bool cheats_patch_ipl3 (cic_type_t cic_type, io32_t *target, int mode) {
     uint32_t patch_offset = 0;
     uint32_t j_instruction = I_J((uint32_t)(target));
 
@@ -133,6 +181,27 @@ static bool cheats_patch_ipl3 (cic_type_t cic_type, io32_t *target) {
     }
 
     if (test_instruction != I_JR(REG_T1)) {
+        return false;
+    }
+
+    if (mode == PATCH_CHECK) {
+        return false;
+    }
+
+    if (mode == PATCH_CART) {
+        // Replace "lui t3, 0xB000; lw t1, 8(t3); jr t1" (load the entry point and start the
+        // game) with a jump to the patcher in cartridge space, which reloads t1 itself.
+        if (cic_type == CIC_x105 || cic_type == CIC_x106) {
+            return true;
+        }
+        if (cpu_io_read(&ipl3[patch_offset - 2]) != I_LUI(REG_T3, 0xB000) ||
+            cpu_io_read(&ipl3[patch_offset - 1]) != I_LW(REG_T1, 8, REG_T3)) {
+            return true;
+        }
+        uint32_t t = (uint32_t) (target);
+        cpu_io_write(&ipl3[patch_offset - 2], I_LUI(REG_T3, t >> 16));
+        cpu_io_write(&ipl3[patch_offset - 1], I_JR(REG_T3));
+        cpu_io_write(&ipl3[patch_offset], I_NOP());
         return false;
     }
 
@@ -238,6 +307,7 @@ static io32_t *diag_pi_wait (io32_t *p) {
 bool cheats_install (cic_type_t cic_type, uint32_t *cheat_list, const cheats_igr_t *igr) {
     static uint32_t empty_list[2] = { 0, 0 };
     bool use_igr = (igr && igr->enabled);
+    rdram_preserved = false;
     if (!cheat_list) {
         if (!use_igr) {
             return false;
@@ -251,8 +321,14 @@ bool cheats_install (cic_type_t cic_type, uint32_t *cheat_list, const cheats_igr
     io32_t *patcher_start = (io32_t *)(PATCHER_ADDRESS);
     io32_t *patcher_p = patcher_start;
 
-    if (cheats_patch_ipl3(cic_type, patcher_start)) {
+    if (cheats_patch_ipl3(cic_type, patcher_start, PATCH_CHECK)) {
         return false;
+    }
+    bool use_cart = use_igr && (cic_type != CIC_x105) && (cic_type != CIC_x106);
+    if (use_cart) {
+        // the patcher runs from cartridge space: restore the game entry point first
+        *patcher_p++ = I_LUI(REG_T3, 0xB000);
+        *patcher_p++ = I_LW(REG_T1, 8, REG_T3);
     }
 
     io32_t *final_engine_address = cheats_get_engine_address(cheat_list);
@@ -497,11 +573,17 @@ bool cheats_install (cic_type_t cic_type, uint32_t *cheat_list, const cheats_igr
     (void) j_engine_from_handler;
 
     // Copy engine to the final location
-    *patcher_p++ = I_LUI(REG_T3, A_BASE((uint32_t)(engine_start)));
-    *patcher_p++ = I_ADDIU(REG_T3, REG_T3, A_OFFSET((uint32_t)(engine_start)));
+    uint32_t engine_bytes = (uint32_t) (engine_p - engine_start) * 4;
+    if (engine_bytes > CART_AREA_MAX_BYTES) {
+        use_cart = false;   // too large: fall back to keeping RDRAM (patcher prologue is harmless)
+    }
+    uint32_t engine_src = use_cart ? CART_ENGINE_ADDRESS : (uint32_t) (engine_start);
+    uint32_t engine_src_end = engine_src + engine_bytes;
+    *patcher_p++ = I_LUI(REG_T3, A_BASE(engine_src));
+    *patcher_p++ = I_ADDIU(REG_T3, REG_T3, A_OFFSET(engine_src));
 
-    *patcher_p++ = I_LUI(REG_T4, A_BASE((uint32_t)(engine_p)));
-    *patcher_p++ = I_ADDIU(REG_T4, REG_T4, A_OFFSET((uint32_t)(engine_p)));
+    *patcher_p++ = I_LUI(REG_T4, A_BASE(engine_src_end));
+    *patcher_p++ = I_ADDIU(REG_T4, REG_T4, A_OFFSET(engine_src_end));
 
     *patcher_p++ = I_LUI(REG_T5, A_BASE((uint32_t)(final_engine_address)));
     *patcher_p++ = I_ADDIU(REG_T5, REG_T5, A_OFFSET((uint32_t)(final_engine_address)));
@@ -565,6 +647,22 @@ bool cheats_install (cic_type_t cic_type, uint32_t *cheat_list, const cheats_igr
 
     cheats_update_cache(engine_start, engine_p);
     cheats_update_cache(patcher_start, patcher_p);
+
+    if (use_cart && ((uint32_t) (patcher_p - patcher_start) * 4) <= (CART_ENGINE_ADDRESS - CART_PATCHER_ADDRESS)) {
+        sc64_write_cart(CART_PATCHER_ADDRESS, patcher_start, patcher_p);
+        sc64_write_cart(CART_ENGINE_ADDRESS, engine_start, engine_p);
+        if (!cheats_patch_ipl3(cic_type, (io32_t *) (CART_PATCHER_ADDRESS), PATCH_CART)) {
+            return true;
+        }
+        // IPL3 did not look as expected: the engine source is cartridge space, so the
+        // RDRAM method cannot be used either. Boot without the engine.
+        return false;
+    }
+    if (use_cart) {
+        return false;   // patcher too large for the cartridge area
+    }
+    rdram_preserved = true;
+    cheats_patch_ipl3(cic_type, patcher_start, PATCH_JUMP);
 
     return true;
 }
