@@ -39,6 +39,7 @@ typedef struct {
     uint32_t *cheat_list; /**< Pointer to the cheat list */
     bool clear_rdram; /**< Zero RDRAM before handing off to IPL3 */
     bool igr_enabled; /**< Install the in-game reset (L+R+Z+Start returns to the menu) */
+    bool igr_reserve_memory; /**< Report 256 KiB less RDRAM so the game leaves the engine alone */
 } boot_params_t;
 
 /**

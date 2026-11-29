@@ -404,6 +404,7 @@ typedef enum {
 #define I_MTC0(rt, rd) __ASM_R_INST(OP_COP0, COPZ_RS_MT, rt, rd, 0, 0)
 #define I_NOP() __ASM_R_INST(OP_SPECIAL, REG_ZERO, REG_ZERO, REG_ZERO, 0, FUNCT_SSL)
 #define I_OR(rd, rs, rt) __ASM_R_INST(OP_SPECIAL, rs, rt, rd, 0, FUNCT_OR)
+#define I_SUBU(rd, rs, rt) __ASM_R_INST(OP_SPECIAL, rs, rt, rd, 0, FUNCT_SUBU)
 #define I_ORI(rt, rs, immediate) __ASM_I_INST(OP_ORI, rs, rt, immediate)
 #define I_SB(rt, offset, base) __ASM_I_INST(OP_SB, base, rt, offset)
 #define I_SH(rt, offset, base) __ASM_I_INST(OP_SH, base, rt, offset)

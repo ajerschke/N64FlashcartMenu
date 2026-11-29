@@ -150,6 +150,7 @@ void boot (boot_params_t *params) {
 
     cheats_igr_t igr = {
         .enabled = params->igr_enabled,
+        .reserve_memory = params->igr_reserve_memory,
         .tv_type = (params->tv_type & 0x03),
         .version = (params->tv_type == BOOT_TV_TYPE_PAL) ? 6
                  : (params->tv_type == BOOT_TV_TYPE_NTSC) ? 1

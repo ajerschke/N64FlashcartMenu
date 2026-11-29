@@ -1455,9 +1455,11 @@ static void load (menu_t *menu) {
                                      // the hook's boot code is stored at 63 MiB in the cartridge SDRAM
                                      (file_get_size(path_get(menu->load.rom_path)) <= 0x03F00000) &&
                                      is_memory_expanded() && (cart_type == CART_SC);
+    menu->boot_params->igr_reserve_memory = false;
 #if IGR_DIAG
     if (igr_is_carmageddon(&menu->load.rom_info) && is_memory_expanded() && (cart_type == CART_SC)) {
         menu->boot_params->igr_enabled = true;
+        menu->boot_params->igr_reserve_memory = true;   // experiment: keep the game out of the engine's RAM
     }
 #endif
 }

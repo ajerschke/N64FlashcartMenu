@@ -340,13 +340,14 @@ igr_eval:
     nop
 
 igr_scan_fail:
-    # Some consoles report the DMA end address: try the 64 bytes before it once.
+    # Real hardware reports the address of the last 8-byte transfer (start + 0x38):
+    # try the buffer start computed from that once.
     lw $t1, 0x20($t9)
     bnez $t1, igr_check_out
     li $t1, 1
     sw $t1, 0x20($t9)
     lw $t1, 0x28($t9)
-    addiu $t1, $t1, -64
+    addiu $t1, $t1, -0x38
     b igr_scan_start
     sw $t1, 0x28($t9)
 

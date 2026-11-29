@@ -26,6 +26,7 @@ typedef struct {
     bool enabled;       /**< Install the in-game reset check */
     uint32_t tv_type;   /**< TV type passed to the bootloader IPL3 (s4) */
     uint32_t version;   /**< Console version passed to IPL3 (s7) */
+    bool reserve_memory; /**< Report 256 KiB less RDRAM to the game so it leaves the engine alone */
 } cheats_igr_t;
 
 bool cheats_install(cic_type_t cic_type, uint32_t *cheat_list, const cheats_igr_t *igr);
