@@ -626,21 +626,8 @@ bool cheats_install (cic_type_t cic_type, uint32_t *cheat_list, const cheats_igr
     *patcher_p++ = I_MTC0(REG_ZERO, C0_REG_WATCH_HI);
 #endif
 
-#if IGR_DIAG
-    // SRAM 0x00: 'PATC' = patcher finished, 0x04: jump written to 0x80000180
-    patcher_p = diag_pi_wait(patcher_p);
-    *patcher_p++ = I_LUI(REG_K0, 0xA800);
-    *patcher_p++ = I_LUI(REG_K1, 0x5041);
-    *patcher_p++ = I_ORI(REG_K1, REG_K1, 0x5443);
-    *patcher_p++ = I_SW(REG_K1, 0x00, REG_K0);
-    patcher_p = diag_pi_wait(patcher_p);
-    *patcher_p++ = I_LUI(REG_K1, 0xA000);
-    *patcher_p++ = I_LW(REG_K1, 0x180, REG_K1);
-    *patcher_p++ = I_SW(REG_K1, 0x04, REG_K0);
-    patcher_p = diag_pi_wait(patcher_p);
-    *patcher_p++ = I_SW(REG_ZERO, 0x10, REG_K0);
-    patcher_p = diag_pi_wait(patcher_p);
-#endif
+    // (no diagnostic markers here: the patcher may run from cartridge space, where its own
+    // PI writes would corrupt the instruction fetches)
     // Jump back to the game code
     *patcher_p++ = I_JR(REG_T1);
     *patcher_p++ = I_NOP();
