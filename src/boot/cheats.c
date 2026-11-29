@@ -626,6 +626,13 @@ bool cheats_install (cic_type_t cic_type, uint32_t *cheat_list, const cheats_igr
     *patcher_p++ = I_MTC0(REG_ZERO, C0_REG_WATCH_HI);
 #endif
 
+    if (igr && igr->memory_size) {
+        // osMemSize (IPL3 only sets it when it initializes RDRAM)
+        *patcher_p++ = I_LUI(REG_K0, 0xA000);
+        *patcher_p++ = I_LUI(REG_K1, igr->memory_size >> 16);
+        *patcher_p++ = I_ORI(REG_K1, REG_K1, igr->memory_size & 0xFFFF);
+        *patcher_p++ = I_SW(REG_K1, 0x318, REG_K0);
+    }
     if (use_igr && igr->reserve_memory) {
         // osMemSize: keep the game out of the top 256 KiB where the engine lives
         *patcher_p++ = I_LUI(REG_K0, 0xA000);
