@@ -95,6 +95,9 @@ typedef struct {
     /** @brief UI language (see menu_language_t). */
     int language;
 
+    /** @brief Recently played games shown before the library (0, 1, 4 or 8). */
+    int recent_games;
+
 #ifdef FEATURE_AUTOLOAD_ROM_ENABLED
     /** @brief Enable the ability to bypass the menu and instantly load a ROM on power and reset button */
     bool rom_autoload_enabled;

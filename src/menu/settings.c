@@ -28,6 +28,7 @@ static settings_t init = {
     .screensaver_minutes = 3,
     .igr_enabled = false,
     .language = 0,
+    .recent_games = 8,
     .bgm_track = BGM_TRACK_FLYING_DREAMS,
 #ifdef FEATURE_AUTOLOAD_ROM_ENABLED
     .rom_autoload_enabled = false,
@@ -103,6 +104,10 @@ void settings_load (settings_t *settings) {
         settings->screensaver_minutes = init.screensaver_minutes;
     }
     settings->language = ini_get_int(ini, "menu", "language", init.language);
+    settings->recent_games = ini_get_int(ini, "menu", "recent_games", init.recent_games);
+    if (settings->recent_games != 0 && settings->recent_games != 1 && settings->recent_games != 4 && settings->recent_games != 8) {
+        settings->recent_games = init.recent_games;
+    }
     settings->igr_enabled = ini_get_bool(ini, "menu", "igr_enabled", init.igr_enabled);
     settings->save_backups_enabled = ini_get_bool(ini, "menu", "save_backups_enabled", init.save_backups_enabled);
     settings->animation_fps = (ini_get_int(ini, "menu", "animation_fps", init.animation_fps) == 30) ? 30 : 60;
@@ -147,6 +152,7 @@ void settings_save (settings_t *settings) {
     ini_set_int(ini, "menu", "screensaver_minutes", settings->screensaver_minutes);
     ini_set_bool(ini, "menu", "igr_enabled", settings->igr_enabled);
     ini_set_int(ini, "menu", "language", settings->language);
+    ini_set_int(ini, "menu", "recent_games", settings->recent_games);
     // ini_set_bool(ini, "menu_beta_flag", "rumble_enabled", settings->rumble_enabled);
 
     if (!ini_save(ini, settings_path)) {

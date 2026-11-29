@@ -36,6 +36,12 @@ static void set_ui_theme_type (menu_t *menu, void *arg) {
     settings_save(&menu->settings);
 }
 
+static void set_recent_games_type (menu_t *menu, void *arg) {
+    menu->settings.recent_games = (int)(uintptr_t)(arg);
+    settings_save(&menu->settings);
+    menu->browser.reload = true;
+}
+
 static void set_language_type (menu_t *menu, void *arg) {
     menu->settings.language = (int)(uintptr_t)(arg);
     i18n_set_language((menu_language_t) menu->settings.language);
@@ -247,6 +253,26 @@ static component_context_menu_t set_ui_theme_type_context_menu = {
         {.text = "Console Light", .action = set_ui_theme_type, .arg = (void *)(uintptr_t)(UI_THEME_CONSOLE_LIGHT) },
         {.text = "Console Dark", .action = set_ui_theme_type, .arg = (void *)(uintptr_t)(UI_THEME_CONSOLE_DARK) },
         {.text = "Showcase", .action = set_ui_theme_type, .arg = (void *)(uintptr_t)(UI_THEME_SHOWCASE) },
+        COMPONENT_CONTEXT_MENU_LIST_END,
+    }
+};
+
+static int get_recent_games_current_selection (menu_t *menu) {
+    switch (menu->settings.recent_games) {
+        case 0: return 3;
+        case 1: return 2;
+        case 4: return 1;
+        default: return 0;
+    }
+}
+
+static component_context_menu_t set_recent_games_type_context_menu = {
+    .get_default_selection = get_recent_games_current_selection,
+    .list = {
+        {.text = "8 games", .action = set_recent_games_type, .arg = (void *)(uintptr_t)(8) },
+        {.text = "4 games", .action = set_recent_games_type, .arg = (void *)(uintptr_t)(4) },
+        {.text = "1 game", .action = set_recent_games_type, .arg = (void *)(uintptr_t)(1) },
+        {.text = "Off", .action = set_recent_games_type, .arg = (void *)(uintptr_t)(0) },
         COMPONENT_CONTEXT_MENU_LIST_END,
     }
 };
@@ -541,6 +567,7 @@ static const settings_row_t general_settings[] = {
     { "Language", &set_language_type_context_menu, NULL, NULL, NULL },
     { "Screen Saver", &set_screensaver_type_context_menu, NULL, NULL,
       "Console themes: dims the screen after a while without input (protects plasma and OLED TVs)." },
+    { "Recently Played in Row", &set_recent_games_type_context_menu, NULL, NULL, NULL },
     { "Animation Frame Rate", &set_animation_fps_type_context_menu, NULL, NULL,
       "Applies to the Console themes. Use 30 fps if fast motion looks combed on your TV." },
     { "Default Directory", NULL, get_default_directory_value, NULL, NULL },

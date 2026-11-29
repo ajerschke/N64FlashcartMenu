@@ -72,11 +72,19 @@ static int *entry_group = NULL;     // group index of each entry
 static int group_total = 0;
 
 /* tr("Continue") tile: the most recently played game, shown first in the row. */
-static bool continue_avail = false;
+/* Recently played games, newest first, shown before the library (like a console home
+ * screen). "continue_*" refer to the focused one; index 0 is the last played game. */
+#define RECENT_MAX  (HISTORY_COUNT)
+static int recent_count = 0;
+static int recent_sel = 0;
+static int recent_hist[RECENT_MAX];              // history slot of each recent game
+static entry_t recent_entries[RECENT_MAX];       // name/type for drawing only
+static char recent_names[RECENT_MAX][256];
 static bool continue_focus = false;
 static bool continue_first_open = true;
-static entry_t continue_entry;      // name/type for drawing only
-static char continue_name[256];
+#define continue_avail  (recent_count > 0)
+#define continue_entry  (recent_entries[recent_sel])
+#define continue_name   (recent_names[recent_sel])
 
 static bool picker_open = false;    // version picker for a group
 static int picker_selected = 0;
@@ -94,7 +102,8 @@ static bool saver_active = false;
 static float saver_time = 0.0f;
 
 static tile_info_t *tiles = NULL;
-static tile_info_t continue_tile;
+static tile_info_t recent_tiles[RECENT_MAX];
+#define continue_tile   (recent_tiles[recent_sel])
 static int tiles_count = 0;      // one tile per group
 static int tiles_entries = 0;    // browser entries the groups were built from
 static entry_t *tiles_list = NULL;
@@ -356,6 +365,7 @@ static void cache_sync (menu_t *menu) {
         // Open the menu with the last played game focused, like a console home screen.
         continue_first_open = false;
         continue_focus = continue_avail;
+        recent_sel = 0;
     }
     tiles_list = menu->browser.list;
     tiles_directory = strdup(dir ? dir : "");
@@ -399,23 +409,36 @@ static bool read_rom_header (menu_t *menu, entry_t *entry, tile_info_t *t) {
 }
 
 static void continue_refresh (menu_t *menu) {
-    if (continue_tile.art) {
-        ui_components_boxart_free(continue_tile.art);
+    for (int k = 0; k < RECENT_MAX; k++) {
+        if (recent_tiles[k].art) {
+            ui_components_boxart_free(recent_tiles[k].art);
+        }
     }
-    memset(&continue_tile, 0, sizeof(continue_tile));
-    continue_avail = false;
-    bookkeeping_item_t *item = &menu->bookkeeping.history_items[0];
-    if (item->bookkeeping_type != BOOKKEEPING_TYPE_ROM || !path_has_value(item->primary_path)) {
-        continue_focus = false;
-        return;
+    memset(recent_tiles, 0, sizeof(recent_tiles));
+    recent_count = 0;
+    int wanted = menu->settings.recent_games;
+    if (wanted > RECENT_MAX) wanted = RECENT_MAX;
+    for (int h = 0; h < HISTORY_COUNT && recent_count < wanted; h++) {
+        bookkeeping_item_t *item = &menu->bookkeeping.history_items[h];
+        if (item->bookkeeping_type != BOOKKEEPING_TYPE_ROM || !path_has_value(item->primary_path)) {
+            continue;
+        }
+        int k = recent_count;
+        const char *full = path_get(item->primary_path);
+        const char *slash = strrchr(full, '/');
+        snprintf(recent_names[k], sizeof(recent_names[k]), "%s", slash ? slash + 1 : full);
+        recent_entries[k] = (entry_t) { .name = recent_names[k], .type = ENTRY_TYPE_ROM };
+        recent_tiles[k].header_read = true;
+        recent_tiles[k].is_rom = read_rom_header_file(full, &recent_tiles[k]);
+        if (!recent_tiles[k].is_rom) {
+            continue;   // file moved or deleted
+        }
+        recent_hist[k] = h;
+        recent_count++;
     }
-    const char *full = path_get(item->primary_path);
-    const char *slash = strrchr(full, '/');
-    snprintf(continue_name, sizeof(continue_name), "%s", slash ? slash + 1 : full);
-    continue_entry = (entry_t) { .name = continue_name, .type = ENTRY_TYPE_ROM };
-    continue_tile.header_read = true;
-    continue_tile.is_rom = read_rom_header_file(full, &continue_tile);
-    continue_avail = continue_tile.is_rom;
+    if (recent_sel >= recent_count) {
+        recent_sel = 0;
+    }
     if (!continue_avail) {
         continue_focus = false;
     }
@@ -477,15 +500,16 @@ static void cache_update (menu_t *menu) {
         }
     }
 
-    if (loading_index == -2) {
-        if (!continue_tile.art || !continue_tile.art->loading) {
-            if (continue_tile.art && !continue_tile.art->image) {
-                ui_components_boxart_free(continue_tile.art);
-                continue_tile.art = NULL;
+    if (loading_index <= -2) {
+        tile_info_t *rt = &recent_tiles[-2 - loading_index];
+        if (!rt->art || !rt->art->loading) {
+            if (rt->art && !rt->art->image) {
+                ui_components_boxart_free(rt->art);
+                rt->art = NULL;
             }
-            if (continue_tile.art && continue_tile.art->image && !continue_tile.has_accent) {
-                continue_tile.accent = cover_accent(continue_tile.art->image);
-                continue_tile.has_accent = true;
+            if (rt->art && rt->art->image && !rt->has_accent) {
+                rt->accent = cover_accent(rt->art->image);
+                rt->has_accent = true;
             }
             loading_index = -1;
         }
@@ -495,13 +519,21 @@ static void cache_update (menu_t *menu) {
         return;
     }
 
-    if (continue_avail && !continue_tile.art_tried && (continue_focus || sel < 4)) {
-        continue_tile.art_tried = true;
-        continue_tile.art = ui_components_boxart_init(menu->storage_prefix, continue_tile.code, continue_tile.title, IMAGE_BOXART_FRONT);
-        if (continue_tile.art) {
-            loading_index = -2;
+    if (continue_avail && (continue_focus || sel < 4)) {
+        // Recent games first, starting with the focused one.
+        for (int n = 0; n < recent_count; n++) {
+            int k = (recent_sel + n) % recent_count;
+            tile_info_t *rt = &recent_tiles[k];
+            if (rt->art_tried) {
+                continue;
+            }
+            rt->art_tried = true;
+            rt->art = ui_components_boxart_init(menu->storage_prefix, rt->code, rt->title, IMAGE_BOXART_FRONT);
+            if (rt->art) {
+                loading_index = -2 - k;
+            }
+            return;
         }
-        return;
     }
 
     // Work on the nearest tile that still needs something (one step per frame).
@@ -866,19 +898,28 @@ static void draw_tile (menu_t *menu, int i, int x, int y, int size, bool focused
 }
 
 
-static void draw_continue_tile (int x, int y, int size, bool focused) {
+static void draw_continue_tile (int k, int x, int y, int size, bool focused) {
     int hgt = TILE_H(size);
     int r = 12;
-    surface_t *img = (continue_tile.art && !continue_tile.art->loading) ? continue_tile.art->image : NULL;
+    tile_info_t *rt = &recent_tiles[k];
+    surface_t *img = (rt->art && !rt->art->loading) ? rt->art->image : NULL;
     float alpha = 1.0f;
     if (img) {
-        continue_tile.fade += frame_dt * 4.0f;
-        if (continue_tile.fade > 1.0f) continue_tile.fade = 1.0f;
-        alpha = continue_tile.fade;
+        rt->fade += frame_dt * 4.0f;
+        if (rt->fade > 1.0f) rt->fade = 1.0f;
+        alpha = rt->fade;
     }
     char name[160];
-    display_name(&continue_entry, name, sizeof(name));
+    display_name(&recent_entries[k], name, sizeof(name));
     cover_draw_alpha(name, ENTRY_TYPE_ROM, img, x, y, size, hgt, r, alpha);
+    if (k > 0) {
+        if (focused) {
+            int pad = 6 + (int) roundf(spring_ring.x);
+            if (pad < 3) pad = 3;
+            ui_components_rounded_outline_draw(x - pad, y - pad, x + size + pad, y + hgt + pad, r + pad, 3, ring_color());
+        }
+        return;     // only the most recent game gets the Continue badge
+    }
 
     // tr("Continue") badge with a play triangle.
     int bx = x + 8, by = y + 8, bw = 96;
@@ -926,10 +967,10 @@ static void draw_showcase (menu_t *menu) {
     if (groups == 0) {
         continue_focus = false;
     }
-    int off = (continue_avail && groups > 0) ? 1 : 0;
+    int off = (continue_avail && groups > 0) ? recent_count : 0;
     int items = groups + off;
-    int sel = (continue_focus && off) ? 0 : gsel + off;
-    bool on_continue = (off && sel == 0);
+    int sel = (continue_focus && off) ? recent_sel : gsel + off;
+    bool on_continue = (sel < off);
 
     // Ambient colour follows the selected cover.
     color_t target = RGBA32(0x4C, 0x7C, 0xE0, 0xFF);
@@ -1006,9 +1047,13 @@ static void draw_showcase (menu_t *menu) {
             if (i < 0 || i >= items) continue;
             int y = SC_LIST_Y0 + 6 + (int) roundf((r - frac) * SC_ROW_H) + bump;
             if (y < SC_LIST_Y0 + 2 || y + SC_ROW_H > SC_LIST_Y1 - 2) continue;
-            bool is_cont = (off && i == 0);
+            bool is_cont = (i < off);
             int g = i - off;
-            entry_t *e = is_cont ? &continue_entry : group_entry(menu, g);
+            entry_t *e = is_cont ? &recent_entries[i] : group_entry(menu, g);
+            if (off && i == off) {
+                // Divider between the recently played games and the library.
+                ui_components_box_draw(SC_LIST_X0 + 14, y - 1, SC_LIST_X1 - 14, y, RGBA32(0xFF, 0xFF, 0xFF, 0x28));
+            }
             if (i == sel && !focus_shortcuts) {
                 ui_components_rounded_box_draw(SC_LIST_X0 + 6, y, SC_LIST_X1 - 6, y + SC_ROW_H - 2, 13, accent_color(0xC0));
                 ui_components_rounded_outline_draw(SC_LIST_X0 + 6, y, SC_LIST_X1 - 6, y + SC_ROW_H - 2, 13, 1, RGBA32(0xFF, 0xFF, 0xFF, 0x70));
@@ -1017,10 +1062,14 @@ static void draw_showcase (menu_t *menu) {
             }
             // Leading marker: play for Continue, folder bar for folders, colour dot for games.
             int mx = SC_LIST_X0 + 18, my = y + SC_ROW_H / 2 - 1;
-            if (is_cont) {
+            if (is_cont && i == 0) {
                 flat_mode_begin(RGBA32(0xFF, 0xFF, 0xFF, 0xFF));
                 tri(mx - 4, my - 6, mx - 4, my + 6, mx + 6, my);
                 flat_mode_end();
+            } else if (is_cont) {
+                // Clock-like ring for the other recently played games.
+                ui_components_rounded_outline_draw(mx - 6, my - 6, mx + 6, my + 6, 6, 2, RGBA32(0xFF, 0xFF, 0xFF, 0xC0));
+                ui_components_box_draw(mx - 1, my - 3, mx + 1, my + 1, RGBA32(0xFF, 0xFF, 0xFF, 0xC0));
             } else if (e->type == ENTRY_TYPE_DIR) {
                 ui_components_rounded_box_draw(mx - 7, my - 5, mx + 7, my + 6, 2, RGBA32(0xFF, 0xFF, 0xFF, 0xB0));
             } else {
@@ -1029,7 +1078,7 @@ static void draw_showcase (menu_t *menu) {
             }
             char name[160], region[16];
             browser_carousel_clean_name(e->name, e->type == ENTRY_TYPE_DIR, name, sizeof(name), region, sizeof(region));
-            if (is_cont) {
+            if (is_cont && i == 0) {
                 char tmp[170];
                 snprintf(tmp, sizeof(tmp), tr("Continue: %s"), name);
                 snprintf(name, sizeof(name), "%s", tmp);
@@ -1065,7 +1114,7 @@ static void draw_showcase (menu_t *menu) {
         // Big cover of the selected item.
         int cx = SC_COVER_X + (int) roundf(spring_cover.x);
         if (on_continue) {
-            draw_continue_tile(cx, SC_COVER_Y, SC_COVER_W, false);
+            draw_continue_tile(recent_sel, cx, SC_COVER_Y, SC_COVER_W, false);
         } else {
             draw_tile(menu, gsel, cx, SC_COVER_Y, SC_COVER_W, false);
         }
@@ -1080,7 +1129,11 @@ static void draw_showcase (menu_t *menu) {
             FNT_DEFAULT, SC_COVER_X, ty, name, strlen(name));
         char info[96];
         if (on_continue) {
-            snprintf(info, sizeof(info), tr("Last played%s%s"), region[0] ? "  |  " : "", region);
+            if (recent_sel == 0) {
+                snprintf(info, sizeof(info), tr("Last played%s%s"), region[0] ? "  |  " : "", region);
+            } else {
+                snprintf(info, sizeof(info), tr("Played recently (#%d)%s%s"), recent_sel + 1, region[0] ? "  |  " : "", region);
+            }
         } else if (group_count[gsel] > 1) {
             snprintf(info, sizeof(info), tr("%d versions"), group_count[gsel]);
         } else if (e->type == ENTRY_TYPE_DIR) {
@@ -1129,7 +1182,7 @@ static void draw_showcase (menu_t *menu) {
     if (focus_shortcuts) {
         action = tr("A: Open");
     } else if (on_continue) {
-        action = tr("A: Continue");
+        action = (recent_sel == 0) ? tr("A: Continue") : tr("A: Start");
     } else if (items > 0) {
         entry_t *e = group_entry(menu, gsel);
         action = (e->type == ENTRY_TYPE_ROM) ? ((group_count[gsel] > 1) ? tr("A: Versions") : tr("A: Start")) : tr("A: Open");
@@ -1155,12 +1208,14 @@ void browser_carousel_suspend (void) {
     if (loading_index >= 0 && tiles) {
         tile_free_art(loading_index);
     }
-    if (loading_index == -2 || !is_memory_expanded()) {
-        if (continue_tile.art) {
-            ui_components_boxart_free(continue_tile.art);
-            continue_tile.art = NULL;
+    if (loading_index <= -2 || !is_memory_expanded()) {
+        for (int k = 0; k < RECENT_MAX; k++) {
+            if (recent_tiles[k].art) {
+                ui_components_boxart_free(recent_tiles[k].art);
+                recent_tiles[k].art = NULL;
+            }
+            recent_tiles[k].art_tried = false;
         }
-        continue_tile.art_tried = false;
     }
     loading_index = -1;
     if (!is_memory_expanded()) {
@@ -1363,16 +1418,25 @@ bool browser_carousel_process (menu_t *menu) {
 
     if (continue_focus && continue_avail && group_total > 0) {
         if (menu->actions.enter) {
-            menu->load.load_history_id = 0;
+            menu->load.load_history_id = recent_hist[recent_sel];
             menu->load.load_favorite_id = -1;
             menu->next_mode = MENU_MODE_LOAD_ROM;
             sound_play_effect(SFX_ENTER);
         } else if (menu->actions.go_right && group_total > 0) {
-            continue_focus = false;
-            select_group(menu, 0);
+            if (recent_sel + 1 < recent_count) {
+                recent_sel++;
+            } else {
+                continue_focus = false;
+                select_group(menu, 0);
+            }
             sound_play_effect(SFX_CURSOR);
         } else if (menu->actions.go_left) {
-            pending_bump = -1;
+            if (recent_sel > 0) {
+                recent_sel--;
+                sound_play_effect(SFX_CURSOR);
+            } else {
+                pending_bump = -1;
+            }
         }
         menu->actions.go_left = false;
         menu->actions.go_right = false;
@@ -1443,6 +1507,7 @@ bool browser_carousel_process (menu_t *menu) {
                     if (g == 0) {
                         if (continue_avail && !right) {
                             continue_focus = true;
+                            recent_sel = recent_count - 1;
                             sound_play_effect(SFX_CURSOR);
                         } else {
                             pending_bump = -1;
@@ -1620,9 +1685,9 @@ void browser_carousel_draw (menu_t *menu) {
     if (groups == 0) {
         continue_focus = false;     // empty folder: just say so
     }
-    int off = (continue_avail && groups > 0) ? 1 : 0;
+    int off = (continue_avail && groups > 0) ? recent_count : 0;
     int entries = groups + off;                     // visual items
-    int sel = (continue_focus && off) ? 0 : gsel + off;
+    int sel = (continue_focus && off) ? recent_sel : gsel + off;
 
     // Top bar: current folder on the left, clock on the right.
     char *dir = path_get(menu->browser.directory);
@@ -1694,7 +1759,7 @@ void browser_carousel_draw (menu_t *menu) {
         int focused_y = ROW_CENTER_Y - TILE_H(TILE_FOCUSED) / 2;
         int focused_size = TILE_FOCUSED;
         for (int i = start; i < end; i++) {
-            float slot_x = ROW_X0 + ((float) i - anim_first) * TILE_PITCH + bump;
+            float slot_x = ROW_X0 + ((float) i - anim_first) * TILE_PITCH + bump + ((off && i >= off) ? 18.0f : 0.0f);
             float near = 1.0f - fabsf((float) i - anim_selected);
             if (near < 0.0f) near = 0.0f;
             int size = (int) (TILE_BASE + (TILE_FOCUSED - TILE_BASE) * near);
@@ -1709,15 +1774,15 @@ void browser_carousel_draw (menu_t *menu) {
                 focused_size = size;
                 continue; // draw last so it sits on top
             }
-            if (off && i == 0) {
-                draw_continue_tile(x, y, size, false);
+            if (i < off) {
+                draw_continue_tile(i, x, y, size, false);
             } else {
                 draw_tile(menu, i - off, x, y, size, false);
             }
         }
         if (sel >= 0 && sel < entries) {
-            if (off && sel == 0) {
-                draw_continue_tile(focused_x, focused_y, focused_size, !focus_shortcuts);
+            if (sel < off) {
+                draw_continue_tile(sel, focused_x, focused_y, focused_size, !focus_shortcuts);
             } else {
                 draw_tile(menu, sel - off, focused_x, focused_y, focused_size, !focus_shortcuts);
             }
@@ -1725,7 +1790,7 @@ void browser_carousel_draw (menu_t *menu) {
 
         // Title of the focused entry above the row.
         char name[160];
-        bool on_continue = (off && sel == 0);
+        bool on_continue = (sel < off);
         display_name(on_continue ? &continue_entry : group_entry(menu, gsel), name, sizeof(name));
         int title_x = focused_x + (int) roundf(spring_title.x);
         if (title_x < ROW_X0) title_x = ROW_X0;
@@ -1742,7 +1807,11 @@ void browser_carousel_draw (menu_t *menu) {
         if (on_continue) {
             char clean[160], region[16];
             browser_carousel_clean_name(continue_name, false, clean, sizeof(clean), region, sizeof(region));
-            snprintf(info, sizeof(info), tr("Last played%s%s  |  %.4s"), region[0] ? "  |  " : "", region, t->code);
+            if (recent_sel == 0) {
+                snprintf(info, sizeof(info), tr("Last played%s%s  |  %.4s"), region[0] ? "  |  " : "", region, t->code);
+            } else {
+                snprintf(info, sizeof(info), tr("Played recently (#%d)%s%s  |  %.4s"), recent_sel + 1, region[0] ? "  |  " : "", region, t->code);
+            }
         } else if (group_count[gsel] > 1) {
             char regions[48] = "";
             for (int k = 0; k < group_count[gsel] && strlen(regions) < 30; k++) {
@@ -1823,7 +1892,7 @@ void browser_carousel_draw (menu_t *menu) {
 
     const char *action = tr("A: Open");
     if (!focus_shortcuts && continue_focus && continue_avail) {
-        action = tr("A: Continue");
+        action = (recent_sel == 0) ? tr("A: Continue") : tr("A: Start");
     } else if (!focus_shortcuts && groups > 0) {
         switch (group_entry(menu, gsel)->type) {
             case ENTRY_TYPE_ROM: action = (group_count[gsel] > 1) ? tr("A: Versions") : tr("A: Start"); break;
