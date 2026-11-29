@@ -21,8 +21,7 @@ extern uint32_t igr_entry[] __attribute__((section(".text")));
 extern uint32_t igr_end[] __attribute__((section(".text")));
 extern uint32_t reboot __attribute__((section(".text")));
 
-#define IGR_COMBO_HI    (0x30)  /* Z (0x20) + Start (0x10) in the high button byte */
-#define IGR_COMBO_LO    (0x30)  /* L (0x20) + R (0x10) in the low button byte */
+#define IGR_HOLD_COUNT  (40)    /* consecutive checks with L+R+Z+Start held before resetting */
 
 #define HIT_INVALIDATE_I ((4 << 2) | 0)
 #define HIT_WRITE_BACK_D ((6 << 2) | 1)
@@ -291,68 +290,87 @@ bool cheats_install (cic_type_t cic_type, uint32_t *cheat_list, const cheats_igr
 
     // In-game reset check: runs on every exception. Reads controller 1 from PIF RAM
     // (libultra layout "FF 01 04 01 b0 b1 .." or the unpadded "01 04 01 b0 b1 ..") while
-    // the SI is idle, and jumps to the reset routine when L+R+Z+Start are held.
-    io32_t *igr_scratch_lui = NULL, *igr_restore_lui = NULL;
-    io32_t *igr_jumps[2] = { NULL, NULL };
-    io32_t *igr_done_branches[16];
-    int igr_done_count = 0;
+    // the SI is idle. L+R+Z+Start must be seen on IGR_HOLD_COUNT checks in a row before the
+    // reset routine runs. Notes from real hardware:
+    //  - games fill the response bytes with 0xFF before a transfer; bit 0x40 of the second
+    //    button byte is always 0 in a real response, so such data is ignored;
+    //  - while L+R+Start are held the controller reports the "reset" flag (0x80 of the
+    //    second byte) instead of Start, so either one counts.
+    typedef struct { io32_t *at; int kind; int reg; int off; } igr_ref_t;      // scratch accesses
+    typedef struct { io32_t *at; int label; } igr_fix_t;                       // branches to labels
+    enum { IGR_L_DONE, IGR_L_LAYOUT_B, IGR_L_CHECK, IGR_L_NOMATCH, IGR_L_MATCH, IGR_L_COUNT };
+    igr_ref_t igr_refs[16];
+    int igr_ref_count = 0;
+    igr_fix_t igr_fixes[16];
+    int igr_fix_count = 0;
+    io32_t *igr_labels[IGR_L_COUNT] = { 0 };
+    io32_t *igr_jump = NULL;
     if (use_igr) {
-        #define IGR_DONE_BRANCH(rs, rt) do { igr_done_branches[igr_done_count++] = engine_p; *engine_p++ = I_BNE(rs, rt, 0); *engine_p++ = I_NOP(); } while (0)
-        igr_scratch_lui = engine_p;
-        *engine_p++ = I_NOP(); // lui k0, scratch (patched)
-        *engine_p++ = I_NOP(); // sw t0
-        *engine_p++ = I_NOP(); // sw t1
+        #define IGR_REF(kind, reg, off) do { igr_refs[igr_ref_count++] = (igr_ref_t) { engine_p, kind, reg, off }; *engine_p++ = I_NOP(); } while (0)
+        #define IGR_BR(insn, label) do { igr_fixes[igr_fix_count++] = (igr_fix_t) { engine_p, label }; *engine_p++ = (insn); *engine_p++ = I_NOP(); } while (0)
+        IGR_REF(0, 0, 0);
+        IGR_REF(1, REG_T0, 0);
+        IGR_REF(1, REG_T1, 4);
         *engine_p++ = I_LUI(REG_K1, 0xA480);
         *engine_p++ = I_LW(REG_K1, 0x0018, REG_K1);
         *engine_p++ = I_ANDI(REG_K1, REG_K1, 3);
-        IGR_DONE_BRANCH(REG_K1, REG_ZERO);
+        IGR_BR(I_BNE(REG_K1, REG_ZERO, 0), IGR_L_DONE);
         *engine_p++ = I_LUI(REG_K1, 0xBFC0);
         *engine_p++ = I_LW(REG_T0, 0x07C0, REG_K1);
         *engine_p++ = I_LW(REG_T1, 0x07C4, REG_K1);
-        // Layout A: word0 == 0xFF010401, buttons in the upper half of word1.
+        // Layout A: word0 == 0xFF010401, buttons are the upper half of word1.
         *engine_p++ = I_LUI(REG_K1, 0xFF01);
         *engine_p++ = I_ORI(REG_K1, REG_K1, 0x0401);
-        io32_t *to_layout_b = engine_p;
-        *engine_p++ = I_BNE(REG_T0, REG_K1, 0);
-        *engine_p++ = I_NOP();
-        *engine_p++ = I_ORI(REG_K0, REG_ZERO, IGR_COMBO_HI);
-        *engine_p++ = I_SRL(REG_K1, REG_T1, 24);
-        *engine_p++ = I_ANDI(REG_K1, REG_K1, IGR_COMBO_HI);
-        IGR_DONE_BRANCH(REG_K1, REG_K0);
-        *engine_p++ = I_ORI(REG_K0, REG_ZERO, IGR_COMBO_LO);
-        *engine_p++ = I_SRL(REG_K1, REG_T1, 16);
-        *engine_p++ = I_ANDI(REG_K1, REG_K1, IGR_COMBO_LO);
-        IGR_DONE_BRANCH(REG_K1, REG_K0);
-        igr_jumps[0] = engine_p;
-        *engine_p++ = I_NOP(); // j igr (patched)
-        *engine_p++ = I_NOP();
+        IGR_BR(I_BNE(REG_T0, REG_K1, 0), IGR_L_LAYOUT_B);
+        *engine_p++ = I_SRL(REG_T0, REG_T1, 24);            // first button byte
+        *engine_p++ = I_SRL(REG_T1, REG_T1, 16);
+        *engine_p++ = I_ANDI(REG_T1, REG_T1, 0xFF);         // second button byte
+        IGR_BR(I_BEQ(REG_ZERO, REG_ZERO, 0), IGR_L_CHECK);
         // Layout B: (word0 >> 8) == 0x010401, buttons are the last byte of word0 and the first of word1.
-        *to_layout_b = I_BNE(REG_T0, REG_K1, (int16_t) (engine_p - to_layout_b - 1));
+        igr_labels[IGR_L_LAYOUT_B] = engine_p;
         *engine_p++ = I_SRL(REG_K1, REG_T0, 8);
         *engine_p++ = I_LUI(REG_K0, 0x0001);
         *engine_p++ = I_ORI(REG_K0, REG_K0, 0x0401);
-        IGR_DONE_BRANCH(REG_K1, REG_K0);
-        *engine_p++ = I_ORI(REG_K0, REG_ZERO, IGR_COMBO_HI);
-        *engine_p++ = I_ANDI(REG_K1, REG_T0, IGR_COMBO_HI);
-        IGR_DONE_BRANCH(REG_K1, REG_K0);
-        *engine_p++ = I_ORI(REG_K0, REG_ZERO, IGR_COMBO_LO);
-        *engine_p++ = I_SRL(REG_K1, REG_T1, 24);
-        *engine_p++ = I_ANDI(REG_K1, REG_K1, IGR_COMBO_LO);
-        IGR_DONE_BRANCH(REG_K1, REG_K0);
-        igr_jumps[1] = engine_p;
+        IGR_BR(I_BNE(REG_K1, REG_K0, 0), IGR_L_DONE);
+        *engine_p++ = I_ANDI(REG_T0, REG_T0, 0xFF);
+        *engine_p++ = I_SRL(REG_T1, REG_T1, 24);
+        // t0 = A B Z Start dU dD dL dR, t1 = RST - L R cU cD cL cR
+        igr_labels[IGR_L_CHECK] = engine_p;
+        *engine_p++ = I_ANDI(REG_K1, REG_T1, 0x40);
+        IGR_BR(I_BNE(REG_K1, REG_ZERO, 0), IGR_L_DONE);     // not a real response
+        *engine_p++ = I_ANDI(REG_K1, REG_T0, 0x20);
+        IGR_BR(I_BEQ(REG_K1, REG_ZERO, 0), IGR_L_NOMATCH);  // Z
+        *engine_p++ = I_ANDI(REG_K1, REG_T1, 0x30);
+        *engine_p++ = I_ORI(REG_K0, REG_ZERO, 0x30);
+        IGR_BR(I_BNE(REG_K1, REG_K0, 0), IGR_L_NOMATCH);    // L + R
+        *engine_p++ = I_ANDI(REG_K1, REG_T0, 0x10);
+        IGR_BR(I_BNE(REG_K1, REG_ZERO, 0), IGR_L_MATCH);    // Start ...
+        *engine_p++ = I_ANDI(REG_K1, REG_T1, 0x80);
+        IGR_BR(I_BEQ(REG_K1, REG_ZERO, 0), IGR_L_NOMATCH);  // ... or the controller reset flag
+        igr_labels[IGR_L_MATCH] = engine_p;
+        IGR_REF(0, 0, 0);
+        IGR_REF(2, REG_K1, 8);
+        *engine_p++ = I_ADDIU(REG_K1, REG_K1, 1);
+        IGR_REF(1, REG_K1, 8);
+        *engine_p++ = I_ORI(REG_T0, REG_ZERO, IGR_HOLD_COUNT);
+        IGR_BR(I_BNE(REG_K1, REG_T0, 0), IGR_L_DONE);
+        igr_jump = engine_p;
         *engine_p++ = I_NOP(); // j igr (patched)
         *engine_p++ = I_NOP();
-        // Done: restore t0/t1.
-        for (int i = 0; i < igr_done_count; i++) {
-            io32_t *b = igr_done_branches[i];
-            uint32_t raw = *b;
-            *b = (raw & 0xFFFF0000) | ((uint16_t) (int16_t) (engine_p - b - 1));
+        igr_labels[IGR_L_NOMATCH] = engine_p;
+        IGR_REF(0, 0, 0);
+        IGR_REF(1, REG_ZERO, 8);
+        igr_labels[IGR_L_DONE] = engine_p;
+        IGR_REF(0, 0, 0);
+        IGR_REF(2, REG_T0, 0);
+        IGR_REF(2, REG_T1, 4);
+        for (int i = 0; i < igr_fix_count; i++) {
+            io32_t *at = igr_fixes[i].at;
+            int16_t offset = (int16_t) (igr_labels[igr_fixes[i].label] - at - 1);
+            *at = (*at & 0xFFFF0000) | (uint16_t) offset;
         }
-        igr_restore_lui = engine_p;
-        *engine_p++ = I_NOP(); // lui k0, scratch (patched)
-        *engine_p++ = I_NOP(); // lw t0
-        *engine_p++ = I_NOP(); // lw t1
-        #undef IGR_DONE_BRANCH
+        #undef IGR_REF
+        #undef IGR_BR
     }
 
     cheat_entry_t cheat;
@@ -452,23 +470,29 @@ bool cheats_install (cic_type_t cic_type, uint32_t *cheat_list, const cheats_igr
     *engine_p++ = I_NOP();
 
     if (use_igr) {
-        // Scratch words for t0/t1, then the reset routine with its data and the reboot stub.
+        // Scratch words (t0, t1, hold counter), then the reset routine, its data and the reboot stub.
         uint32_t final_base = (uint32_t) (final_engine_address);
         uint32_t scratch = final_base + ((uint32_t) (engine_p - engine_start) * 4);
+        while (((scratch & 0xFFFF) >= 0x7FF0) && ((scratch & 0xFFFF) < 0x8000)) {
+            *engine_p++ = 0;    // keep the three words under one LUI base
+            scratch += 4;
+        }
+        *engine_p++ = 0;
         *engine_p++ = 0;
         *engine_p++ = 0;
 
-        igr_scratch_lui[0] = I_LUI(REG_K0, A_BASE(scratch));
-        igr_scratch_lui[1] = I_SW(REG_T0, A_OFFSET(scratch), REG_K0);
-        igr_scratch_lui[2] = I_SW(REG_T1, A_OFFSET(scratch + 4), REG_K0);
-        igr_restore_lui[0] = I_LUI(REG_K0, A_BASE(scratch));
-        igr_restore_lui[1] = I_LW(REG_T0, A_OFFSET(scratch), REG_K0);
-        igr_restore_lui[2] = I_LW(REG_T1, A_OFFSET(scratch + 4), REG_K0);
+        for (int i = 0; i < igr_ref_count; i++) {
+            igr_ref_t *r = &igr_refs[i];
+            switch (r->kind) {
+                case 0: *r->at = I_LUI(REG_K0, A_BASE(scratch)); break;
+                case 1: *r->at = I_SW(r->reg, A_OFFSET(scratch + r->off), REG_K0); break;
+                default: *r->at = I_LW(r->reg, A_OFFSET(scratch + r->off), REG_K0); break;
+            }
+        }
 
         uint32_t igr_address = final_base + ((uint32_t) (engine_p - engine_start) * 4);
         uint32_t igr_entry_address = igr_address + (uint32_t) (igr_entry - igr_start) * 4;
-        igr_jumps[0][0] = I_J(igr_entry_address);
-        igr_jumps[1][0] = I_J(igr_entry_address);
+        *igr_jump = I_J(igr_entry_address);
 
         size_t igr_words = (size_t) (igr_end - igr_start);
         io32_t *igr_p = engine_p;
