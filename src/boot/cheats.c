@@ -7,6 +7,7 @@
 #include <libdragon.h>
 #include "boot_io.h"
 #include "cheats.h"
+#include "igr_diag.h"
 #include "vr4300_asm.h"
 #include "reboot.h"
 
@@ -215,6 +216,18 @@ static void cheats_update_cache (volatile void *start, volatile void *end) {
     inst_cache_hit_invalidate(start, (end - start));
 }
 
+#if IGR_DIAG
+// Wait until the PI is idle (uses k1 only).
+static io32_t *diag_pi_wait (io32_t *p) {
+    *p++ = I_LUI(REG_K1, 0xA460);
+    *p++ = I_LW(REG_K1, 0x10, REG_K1);
+    *p++ = I_ANDI(REG_K1, REG_K1, 3);
+    *p++ = I_BNE(REG_K1, REG_ZERO, -4);
+    *p++ = I_NOP();
+    return p;
+}
+#endif
+
 /**
  * @brief Install the cheat engine.
  * 
@@ -261,7 +274,35 @@ bool cheats_install (cic_type_t cic_type, uint32_t *cheat_list, const cheats_igr
     // Check if watch exception occurred, if yes then proceed to relocate the game exception handler
     *engine_p++ = I_ANDI(REG_K0, REG_K0, CAUSE_EXC_CODE_MASK);
     *engine_p++ = I_ORI(REG_K1, REG_ZERO, CAUSE_EXC_CODE_WATCH);
+#if IGR_DIAG
+    io32_t *diag_bne = engine_p;
+    *engine_p++ = I_NOP(); // BNE patched below once the diag block size is known
+    io32_t *diag_block = engine_p;
+    // SRAM 0x08: EPC of the watch exception, 0x0C: Cause, 0x10: number of watch exceptions,
+    // 0x1C: the store instruction
+    engine_p = diag_pi_wait(engine_p);
+    *engine_p++ = I_LUI(REG_K0, 0xA800);
+    *engine_p++ = I_MFC0(REG_K1, C0_REG_EPC);
+    *engine_p++ = I_SW(REG_K1, 0x08, REG_K0);
+    engine_p = diag_pi_wait(engine_p);
+    *engine_p++ = I_MFC0(REG_K1, C0_REG_CAUSE);
+    *engine_p++ = I_SW(REG_K1, 0x0C, REG_K0);
+    engine_p = diag_pi_wait(engine_p);
+    *engine_p++ = I_LW(REG_K1, 0x10, REG_K0);
+    *engine_p++ = I_ADDIU(REG_K1, REG_K1, 1);
+    *engine_p++ = I_SW(REG_K1, 0x10, REG_K0);
+    engine_p = diag_pi_wait(engine_p);
+    *engine_p++ = I_MFC0(REG_K1, C0_REG_EPC);
+    *engine_p++ = I_LW(REG_K1, 0, REG_K1);
+    *engine_p++ = I_SW(REG_K1, 0x1C, REG_K0);
+    engine_p = diag_pi_wait(engine_p);
+    int diag_words = (int) (engine_p - diag_block);
+    *diag_bne = I_BNE(REG_K0, REG_K1, 15 + diag_words);
+    // the BNE compared k0/k1 before the block; the block clobbers them, which is fine
+    // because the watch path reloads both.
+#else
     *engine_p++ = I_BNE(REG_K0, REG_K1, 15); // Skips to after the 'eret' instruction
+#endif
 
     // Extract base register number from the store instruction
     *engine_p++ = I_MFC0(REG_K1, C0_REG_EPC);
@@ -275,17 +316,23 @@ bool cheats_install (cic_type_t cic_type, uint32_t *cheat_list, const cheats_igr
     *engine_p++ = I_ORI(REG_K0, REG_K0, ori_placeholder_instruction);
     *engine_p++ = I_OR(REG_K0, REG_K0, REG_K1);
 
-    // Write created instruction into placeholder
-    *engine_p++ = I_LUI(REG_K1, A_BASE(ori_placeholder_address));
-    *engine_p++ = I_SW(REG_K0, A_OFFSET(ori_placeholder_address), REG_K1);
+    // Write created instruction into placeholder (its address is known once it is emitted)
+    io32_t *placeholder_refs = engine_p;
+    *engine_p++ = I_NOP();
+    *engine_p++ = I_NOP();
 
     // Force write and instruction cache invalidation
-    *engine_p++ = I_CACHE(HIT_WRITE_BACK_D, A_OFFSET(ori_placeholder_address), REG_K1);
-    *engine_p++ = I_CACHE(HIT_INVALIDATE_I, A_OFFSET(ori_placeholder_address), REG_K1);
+    *engine_p++ = I_NOP();
+    *engine_p++ = I_NOP();
 
     // Load address base and execute created instruction
     *engine_p++ = I_LUI(REG_K0, A_BASE(RELOCATED_EXCEPTION_HANDLER_ADDRESS));
+    ori_placeholder_address = (uint32_t) (final_engine_address + (engine_p - engine_start));
     *engine_p++ = I_NOP();
+    placeholder_refs[0] = I_LUI(REG_K1, A_BASE(ori_placeholder_address));
+    placeholder_refs[1] = I_SW(REG_K0, A_OFFSET(ori_placeholder_address), REG_K1);
+    placeholder_refs[2] = I_CACHE(HIT_WRITE_BACK_D, A_OFFSET(ori_placeholder_address), REG_K1);
+    placeholder_refs[3] = I_CACHE(HIT_INVALIDATE_I, A_OFFSET(ori_placeholder_address), REG_K1);
 
     // Return from the exception
     *engine_p++ = I_ERET();
@@ -494,6 +541,21 @@ bool cheats_install (cic_type_t cic_type, uint32_t *cheat_list, const cheats_igr
     *patcher_p++ = I_MTC0(REG_K1, C0_REG_WATCH_LO);
     *patcher_p++ = I_MTC0(REG_ZERO, C0_REG_WATCH_HI);
 
+#if IGR_DIAG
+    // SRAM 0x00: 'PATC' = patcher finished, 0x04: jump written to 0x80000180
+    patcher_p = diag_pi_wait(patcher_p);
+    *patcher_p++ = I_LUI(REG_K0, 0xA800);
+    *patcher_p++ = I_LUI(REG_K1, 0x5041);
+    *patcher_p++ = I_ORI(REG_K1, REG_K1, 0x5443);
+    *patcher_p++ = I_SW(REG_K1, 0x00, REG_K0);
+    patcher_p = diag_pi_wait(patcher_p);
+    *patcher_p++ = I_LUI(REG_K1, 0xA000);
+    *patcher_p++ = I_LW(REG_K1, 0x180, REG_K1);
+    *patcher_p++ = I_SW(REG_K1, 0x04, REG_K0);
+    patcher_p = diag_pi_wait(patcher_p);
+    *patcher_p++ = I_SW(REG_ZERO, 0x10, REG_K0);
+    patcher_p = diag_pi_wait(patcher_p);
+#endif
     // Jump back to the game code
     *patcher_p++ = I_JR(REG_T1);
     *patcher_p++ = I_NOP();

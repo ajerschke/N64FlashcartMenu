@@ -10,6 +10,7 @@
 #include "browser_carousel.h"
 #include "../i18n.h"
 #include "../playtime.h"
+#include "../../boot/igr_diag.h"
 #include <libcart/cart.h>
 #include <string.h>
 #include <time.h>
@@ -760,10 +761,19 @@ static int get_rom_clear_rdram_current_selection (menu_t *menu);
  * Games that hang at boot with the in-game reset hook installed on real hardware
  * (works in emulators, so the cause is still unknown). The reset stays off for them.
  */
-static bool igr_known_incompatible (rom_info_t *rom_info) {
-    // Carmageddon 64 (NCDx): black screen after "Loading ROM" on a PAL console.
+static bool igr_is_carmageddon (rom_info_t *rom_info) {
     return rom_info->game_code[1] == 'C' && rom_info->game_code[2] == 'D' &&
            strncmp(rom_info->title, "CARMAGEDDON", 11) == 0;
+}
+
+static bool igr_known_incompatible (rom_info_t *rom_info) {
+#if IGR_DIAG
+    (void) rom_info;
+    return false;   // diagnostic build: run the hook to record where it hangs
+#else
+    // Carmageddon 64 (NCDx): black screen after "Loading ROM" on a PAL console.
+    return igr_is_carmageddon(rom_info);
+#endif
 }
 
 static int get_rom_igr_current_selection (menu_t *menu);
@@ -1445,6 +1455,11 @@ static void load (menu_t *menu) {
     menu->boot_params->igr_enabled = menu->settings.igr_enabled && !menu->load.rom_info.settings.igr_disabled &&
                                      !igr_known_incompatible(&menu->load.rom_info) &&
                                      is_memory_expanded() && (cart_type == CART_SC);
+#if IGR_DIAG
+    if (igr_is_carmageddon(&menu->load.rom_info) && is_memory_expanded() && (cart_type == CART_SC)) {
+        menu->boot_params->igr_enabled = true;
+    }
+#endif
 }
 
 /**

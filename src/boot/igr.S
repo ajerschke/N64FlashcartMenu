@@ -20,6 +20,8 @@
 #define PI_STATUS           0xA4600010
 #define PI_DOM1_LAT         0xA4600014
 #define SI_STATUS           0xA4800018
+#include "igr_diag.h"
+
 #define SC64_REGS           0xBFFF0000
 #define ROM_BASE            0xB0000000
 #define DMEM_BASE           0xA4000000
@@ -79,6 +81,8 @@ igr_last_check:
     .word 0                         # 0x20: COUNT value of the last controller check
 igr_warmup:
     .word IGR_WARMUP_CHECKS         # 0x24: checks to skip after the game started
+igr_diag_count:
+    .word 0                         # 0x28: diagnostic build: number of hook calls
 
 
 # Read byte number \idx (register) of PIF RAM into \dst. Uses t5-t7.
@@ -104,6 +108,74 @@ igr_check:
     nop
 igr_check_here:
     addiu $t9, $ra, -(igr_check_here - igr_start)
+
+#if IGR_DIAG
+.macro DIAG_PI_WAIT
+    lui $t7, 0xA460
+1002:
+    lw $t6, 0x10($t7)
+    andi $t6, $t6, 3
+    bnez $t6, 1002b
+    nop
+.endm
+    # Progress markers in cartridge SRAM (written back to the SD card by the SC64):
+    # 0x14 hook calls, 0x18 last Cause, 0x20 last EPC, 0x40.. Cause/EPC of the first 32
+    # calls, every 256 calls: 0x24/0x28 words at 0x80000120/124, 0x2C word at 0x80000180,
+    # 0x30 warmup counter, 0x34 hold counter.
+    lw $t0, 0x28($t9)
+    addiu $t0, $t0, 1
+    sw $t0, 0x28($t9)
+    lui $t1, 0xA800
+    sltiu $t3, $t0, 33
+    beqz $t3, 1f
+    nop
+    # first 32 calls: Cause/EPC ring at 0x40
+    addiu $t3, $t0, -1
+    sll $t3, $t3, 3
+    addu $t3, $t3, $t1
+    mfc0 $t2, $13
+    DIAG_PI_WAIT
+    sw $t2, 0x40($t3)
+    mfc0 $t2, $14
+    DIAG_PI_WAIT
+    sw $t2, 0x44($t3)
+    b 3f
+    nop
+1:
+    andi $t3, $t0, 0x3FF            # afterwards: summary every 1024 calls
+    bnez $t3, 2f
+    nop
+3:
+    DIAG_PI_WAIT
+    sw $t0, 0x14($t1)
+    mfc0 $t2, $13
+    DIAG_PI_WAIT
+    sw $t2, 0x18($t1)
+    mfc0 $t2, $14
+    DIAG_PI_WAIT
+    sw $t2, 0x20($t1)
+    mfc0 $t2, $9                    # COUNT: shows whether time still advances
+    DIAG_PI_WAIT
+    sw $t2, 0x38($t1)
+    lui $t4, 0xA000
+    lw $t2, 0x120($t4)
+    DIAG_PI_WAIT
+    sw $t2, 0x24($t1)
+    lw $t2, 0x124($t4)
+    DIAG_PI_WAIT
+    sw $t2, 0x28($t1)
+    lw $t2, 0x180($t4)
+    DIAG_PI_WAIT
+    sw $t2, 0x2C($t1)
+    lw $t2, 0x24($t9)
+    DIAG_PI_WAIT
+    sw $t2, 0x30($t1)
+    lw $t2, 0x1C($t9)
+    DIAG_PI_WAIT
+    sw $t2, 0x34($t1)
+    DIAG_PI_WAIT
+2:
+#endif
 
     # Reading PIF RAM is slow: check at most 60 times per second, however many
     # exceptions the game causes, and not during the first seconds of the game.

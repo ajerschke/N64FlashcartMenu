@@ -8,6 +8,7 @@
 #include <sys/stat.h>
 #include <libdragon.h>
 #include "cart_load.h"
+#include "../boot/igr_diag.h"
 #include "ini_parser.h"
 #include "path.h"
 #include "utils/fs.h"
@@ -253,6 +254,13 @@ cart_load_err_t cart_load_n64_rom_and_save (menu_t *menu, flashcart_progress_cal
 
     bool byte_swap = (menu->load.rom_info.endianness == ENDIANNESS_BYTE_SWAP);
     flashcart_save_type_t save_type = convert_save_type(rom_info_get_save_type(&menu->load.rom_info));
+#if IGR_DIAG
+    // Diagnostic build: give Carmageddon 64 SRAM so the hook's progress markers reach the SD card.
+    if (menu->load.rom_info.game_code[1] == 'C' && menu->load.rom_info.game_code[2] == 'D' &&
+        strncmp(menu->load.rom_info.title, "CARMAGEDDON", 11) == 0) {
+        save_type = FLASHCART_SAVE_TYPE_SRAM_256KBIT;
+    }
+#endif
 
     menu->flashcart_err = flashcart_load_rom(path_get(path), byte_swap, progress);
     if (menu->flashcart_err != FLASHCART_OK) {
