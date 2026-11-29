@@ -94,6 +94,9 @@ void sound_play_effect(sound_effect_t sfx);
 /** @brief Select the modern (true) or classic (false) sound effect set. */
 void sound_set_sfx_style(bool modern);
 
+/** @brief Stop all sound effects and music (call before overwriting the menu ROM). */
+void sound_stop_all(void);
+
 /** @brief True if sound effects are enabled. */
 bool sound_sfx_enabled(void);
 

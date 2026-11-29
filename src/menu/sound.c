@@ -165,6 +165,20 @@ void sound_use_sfx(bool state) {
     sfx_enabled = state;
 }
 
+void sound_stop_all (void) {
+    if (!sound_initialized) {
+        return;
+    }
+    // Sounds stream from the menu ROM (rom:/), which loading a game overwrites in the
+    // cartridge SDRAM. Stop every channel and let the mixer flush before that happens.
+    for (int ch = 0; ch < NUM_CHANNELS; ch++) {
+        mixer_ch_stop(ch);
+    }
+    for (int i = 0; i < 4; i++) {
+        sound_poll();
+    }
+}
+
 bool sound_sfx_enabled (void) {
     return sfx_enabled;
 }
