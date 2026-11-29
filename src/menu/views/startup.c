@@ -7,6 +7,7 @@
 
 #include <math.h>
 #include "../playtime.h"
+#include "../sound.h"
 #include "../png_decoder.h"
 #include "../fonts.h"
 #include "../ui_components/theme.h"
@@ -28,6 +29,7 @@ static uint64_t intro_start = 0;
 static surface_t *intro_logo = NULL;
 static bool intro_logo_pending = false;
 static float intro_wait = 0.0f;
+static bool intro_chime = false;
 
 static void intro_logo_loaded (png_err_t err, surface_t *image, void *data) {
     (void) data;
@@ -256,6 +258,7 @@ static void intro_begin (menu_t *menu) {
     intro_running = true;
     intro_start = 0;
     intro_wait = 0.0f;
+    intro_chime = false;
     path_t *path = path_init(menu->storage_prefix, INTRO_LOGO_FILE);
     if (file_exists(path_get(path))) {
         if (png_decoder_start(path_get(path), 256, 256, intro_logo_loaded, NULL) == PNG_OK) {
@@ -285,11 +288,18 @@ static void draw (menu_t *menu, surface_t *d) {
     }
     float t = (float) (now - intro_start) / (float) TICKS_PER_SECOND;
     bool skip = t > 0.3f && (menu->actions.enter || menu->actions.back || menu->actions.settings || menu->actions.options);
+    if (skip) {
+        mixer_ch_stop(SOUND_SFX_CHANNEL);
+    }
     if (t >= INTRO_LENGTH || skip) {
         rdpq_attach_clear(d, NULL);
         rdpq_detach_show();
         intro_finish(menu);
         return;
+    }
+    if (!intro_chime && t > 0.15f) {
+        intro_chime = true;
+        sound_play_effect(SFX_STARTUP);
     }
     draw_intro(menu, d, t);
 }

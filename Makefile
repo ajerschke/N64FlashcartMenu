@@ -115,6 +115,12 @@ SOUNDS_WAV = \
 	enter.wav \
 	error.wav \
 	flying_dreams.wav \
+	modern_back.wav \
+	modern_cursor.wav \
+	modern_enter.wav \
+	modern_error.wav \
+	modern_setting.wav \
+	modern_startup.wav \
 	settings.wav \
 	warm_waves.wav \
 	white_stones.wav

@@ -7,6 +7,7 @@
 #include <math.h>
 
 #include "theme.h"
+#include "../sound.h"
 #include "../fonts.h"
 
 #define W(a)    RGBA32(0xFF, 0xFF, 0xFF, (a))
@@ -237,6 +238,7 @@ void ui_theme_set(ui_theme_id_t id) {
         id = UI_THEME_CLASSIC;
     }
     current = &themes[id];
+    sound_set_sfx_style(current->modern);
     apply_fps_limit();
     fonts_apply_theme(current->text, current->text_outline);
 }

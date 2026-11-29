@@ -27,6 +27,7 @@ typedef enum {
     SFX_ENTER,   /**< Sound effect for entering a menu */
     SFX_EXIT,    /**< Sound effect for exiting a menu */
     SFX_SETTING, /**< Sound effect for changing a setting */
+    SFX_STARTUP, /**< Startup jingle (modern sound set only) */
 } sound_effect_t;
 
 /**
@@ -89,6 +90,12 @@ void sound_use_bgm(bool enable);
  * @param sfx The sound effect to play, as defined in sound_effect_t.
  */
 void sound_play_effect(sound_effect_t sfx);
+
+/** @brief Select the modern (true) or classic (false) sound effect set. */
+void sound_set_sfx_style(bool modern);
+
+/** @brief True if sound effects are enabled. */
+bool sound_sfx_enabled(void);
 
 /**
  * @brief Deinitialize the sound system.
