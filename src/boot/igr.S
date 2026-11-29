@@ -129,16 +129,39 @@ igr_check_here:
     sltiu $t3, $t0, 33
     beqz $t3, 1f
     nop
-    # first 32 calls: Cause/EPC ring at 0x40
+    # first 32 calls: ring of 32-byte records at 0x100: Cause, EPC, Status, MI_INTR,
+    # MI_MASK, SP_STATUS, PI_STATUS, SI_STATUS
     addiu $t3, $t0, -1
-    sll $t3, $t3, 3
+    sll $t3, $t3, 5
     addu $t3, $t3, $t1
     mfc0 $t2, $13
     DIAG_PI_WAIT
-    sw $t2, 0x40($t3)
+    sw $t2, 0x100($t3)
     mfc0 $t2, $14
     DIAG_PI_WAIT
-    sw $t2, 0x44($t3)
+    sw $t2, 0x104($t3)
+    mfc0 $t2, $12
+    DIAG_PI_WAIT
+    sw $t2, 0x108($t3)
+    lui $t4, 0xA430
+    lw $t2, 0x08($t4)
+    DIAG_PI_WAIT
+    sw $t2, 0x10C($t3)
+    lw $t2, 0x0C($t4)
+    DIAG_PI_WAIT
+    sw $t2, 0x110($t3)
+    lui $t4, 0xA404
+    lw $t2, 0x10($t4)
+    DIAG_PI_WAIT
+    sw $t2, 0x114($t3)
+    lui $t4, 0xA460
+    lw $t2, 0x10($t4)
+    DIAG_PI_WAIT
+    sw $t2, 0x118($t3)
+    lui $t4, 0xA480
+    lw $t2, 0x18($t4)
+    DIAG_PI_WAIT
+    sw $t2, 0x11C($t3)
     b 3f
     nop
 1:
