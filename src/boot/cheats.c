@@ -18,10 +18,12 @@ extern uint32_t igr_reboot_entry[] __attribute__((section(".text")));
 extern uint32_t igr_reboot_words[] __attribute__((section(".text")));
 extern uint32_t igr_reboot_offset[] __attribute__((section(".text")));
 extern uint32_t igr_entry[] __attribute__((section(".text")));
+extern uint32_t igr_check[] __attribute__((section(".text")));
+extern uint32_t igr_save_area[] __attribute__((section(".text")));
+extern uint32_t igr_continue[] __attribute__((section(".text")));
 extern uint32_t igr_end[] __attribute__((section(".text")));
 extern uint32_t reboot __attribute__((section(".text")));
 
-#define IGR_HOLD_COUNT  (40)    /* consecutive checks with L+R+Z+Start held before resetting */
 
 #define HIT_INVALIDATE_I ((4 << 2) | 0)
 #define HIT_WRITE_BACK_D ((6 << 2) | 1)
@@ -288,89 +290,24 @@ bool cheats_install (cic_type_t cic_type, uint32_t *cheat_list, const cheats_igr
     // Return from the exception
     *engine_p++ = I_ERET();
 
-    // In-game reset check: runs on every exception. Reads controller 1 from PIF RAM
-    // (libultra layout "FF 01 04 01 b0 b1 .." or the unpadded "01 04 01 b0 b1 ..") while
-    // the SI is idle. L+R+Z+Start must be seen on IGR_HOLD_COUNT checks in a row before the
-    // reset routine runs. Notes from real hardware:
-    //  - games fill the response bytes with 0xFF before a transfer; bit 0x40 of the second
-    //    button byte is always 0 in a real response, so such data is ignored;
-    //  - while L+R+Start are held the controller reports the "reset" flag (0x80 of the
-    //    second byte) instead of Start, so either one counts.
-    typedef struct { io32_t *at; int kind; int reg; int off; } igr_ref_t;      // scratch accesses
-    typedef struct { io32_t *at; int label; } igr_fix_t;                       // branches to labels
-    enum { IGR_L_DONE, IGR_L_LAYOUT_B, IGR_L_CHECK, IGR_L_NOMATCH, IGR_L_MATCH, IGR_L_COUNT };
-    igr_ref_t igr_refs[16];
-    int igr_ref_count = 0;
-    igr_fix_t igr_fixes[16];
-    int igr_fix_count = 0;
-    io32_t *igr_labels[IGR_L_COUNT] = { 0 };
+    // In-game reset hook: save the registers igr_check uses and jump to it; it returns
+    // to the instruction after the jump (see igr.S for the controller check itself).
+    io32_t *igr_save[11];
     io32_t *igr_jump = NULL;
+    io32_t *igr_continue_at = NULL;
     if (use_igr) {
-        #define IGR_REF(kind, reg, off) do { igr_refs[igr_ref_count++] = (igr_ref_t) { engine_p, kind, reg, off }; *engine_p++ = I_NOP(); } while (0)
-        #define IGR_BR(insn, label) do { igr_fixes[igr_fix_count++] = (igr_fix_t) { engine_p, label }; *engine_p++ = (insn); *engine_p++ = I_NOP(); } while (0)
-        IGR_REF(0, 0, 0);
-        IGR_REF(1, REG_T0, 0);
-        IGR_REF(1, REG_T1, 4);
-        *engine_p++ = I_LUI(REG_K1, 0xA480);
-        *engine_p++ = I_LW(REG_K1, 0x0018, REG_K1);
-        *engine_p++ = I_ANDI(REG_K1, REG_K1, 3);
-        IGR_BR(I_BNE(REG_K1, REG_ZERO, 0), IGR_L_DONE);
-        *engine_p++ = I_LUI(REG_K1, 0xBFC0);
-        *engine_p++ = I_LW(REG_T0, 0x07C0, REG_K1);
-        *engine_p++ = I_LW(REG_T1, 0x07C4, REG_K1);
-        // Layout A: word0 == 0xFF010401, buttons are the upper half of word1.
-        *engine_p++ = I_LUI(REG_K1, 0xFF01);
-        *engine_p++ = I_ORI(REG_K1, REG_K1, 0x0401);
-        IGR_BR(I_BNE(REG_T0, REG_K1, 0), IGR_L_LAYOUT_B);
-        *engine_p++ = I_SRL(REG_T0, REG_T1, 24);            // first button byte
-        *engine_p++ = I_SRL(REG_T1, REG_T1, 16);
-        *engine_p++ = I_ANDI(REG_T1, REG_T1, 0xFF);         // second button byte
-        IGR_BR(I_BEQ(REG_ZERO, REG_ZERO, 0), IGR_L_CHECK);
-        // Layout B: (word0 >> 8) == 0x010401, buttons are the last byte of word0 and the first of word1.
-        igr_labels[IGR_L_LAYOUT_B] = engine_p;
-        *engine_p++ = I_SRL(REG_K1, REG_T0, 8);
-        *engine_p++ = I_LUI(REG_K0, 0x0001);
-        *engine_p++ = I_ORI(REG_K0, REG_K0, 0x0401);
-        IGR_BR(I_BNE(REG_K1, REG_K0, 0), IGR_L_DONE);
-        *engine_p++ = I_ANDI(REG_T0, REG_T0, 0xFF);
-        *engine_p++ = I_SRL(REG_T1, REG_T1, 24);
-        // t0 = A B Z Start dU dD dL dR, t1 = RST - L R cU cD cL cR
-        igr_labels[IGR_L_CHECK] = engine_p;
-        *engine_p++ = I_ANDI(REG_K1, REG_T1, 0x40);
-        IGR_BR(I_BNE(REG_K1, REG_ZERO, 0), IGR_L_DONE);     // not a real response
-        *engine_p++ = I_ANDI(REG_K1, REG_T0, 0x20);
-        IGR_BR(I_BEQ(REG_K1, REG_ZERO, 0), IGR_L_NOMATCH);  // Z
-        *engine_p++ = I_ANDI(REG_K1, REG_T1, 0x30);
-        *engine_p++ = I_ORI(REG_K0, REG_ZERO, 0x30);
-        IGR_BR(I_BNE(REG_K1, REG_K0, 0), IGR_L_NOMATCH);    // L + R
-        *engine_p++ = I_ANDI(REG_K1, REG_T0, 0x10);
-        IGR_BR(I_BNE(REG_K1, REG_ZERO, 0), IGR_L_MATCH);    // Start ...
-        *engine_p++ = I_ANDI(REG_K1, REG_T1, 0x80);
-        IGR_BR(I_BEQ(REG_K1, REG_ZERO, 0), IGR_L_NOMATCH);  // ... or the controller reset flag
-        igr_labels[IGR_L_MATCH] = engine_p;
-        IGR_REF(0, 0, 0);
-        IGR_REF(2, REG_K1, 8);
-        *engine_p++ = I_ADDIU(REG_K1, REG_K1, 1);
-        IGR_REF(1, REG_K1, 8);
-        *engine_p++ = I_ORI(REG_T0, REG_ZERO, IGR_HOLD_COUNT);
-        IGR_BR(I_BNE(REG_K1, REG_T0, 0), IGR_L_DONE);
-        igr_jump = engine_p;
-        *engine_p++ = I_NOP(); // j igr (patched)
-        *engine_p++ = I_NOP();
-        igr_labels[IGR_L_NOMATCH] = engine_p;
-        IGR_REF(0, 0, 0);
-        IGR_REF(1, REG_ZERO, 8);
-        igr_labels[IGR_L_DONE] = engine_p;
-        IGR_REF(0, 0, 0);
-        IGR_REF(2, REG_T0, 0);
-        IGR_REF(2, REG_T1, 4);
-        for (int i = 0; i < igr_fix_count; i++) {
-            io32_t *at = igr_fixes[i].at;
-            int16_t offset = (int16_t) (igr_labels[igr_fixes[i].label] - at - 1);
-            *at = (*at & 0xFFFF0000) | (uint16_t) offset;
+        static const int saved_regs[10] = { REG_RA, REG_T9, REG_T0, REG_T1, REG_T2, REG_T3, REG_T4, REG_T5, REG_T6, REG_T7 };
+        igr_save[0] = engine_p;
+        *engine_p++ = I_NOP(); // lui k0, save area (patched)
+        for (int i = 0; i < 10; i++) {
+            igr_save[1 + i] = engine_p;
+            *engine_p++ = I_NOP(); // sw reg, i*4(k0) (patched)
         }
-        #undef IGR_REF
-        #undef IGR_BR
+        (void) saved_regs;
+        igr_jump = engine_p;
+        *engine_p++ = I_NOP(); // j igr_check (patched)
+        *engine_p++ = I_NOP();
+        igr_continue_at = engine_p;
     }
 
     cheat_entry_t cheat;
@@ -470,29 +407,26 @@ bool cheats_install (cic_type_t cic_type, uint32_t *cheat_list, const cheats_igr
     *engine_p++ = I_NOP();
 
     if (use_igr) {
-        // Scratch words (t0, t1, hold counter), then the reset routine, its data and the reboot stub.
+        // Register save area, then the reset routine, its data and the reboot stub.
         uint32_t final_base = (uint32_t) (final_engine_address);
-        uint32_t scratch = final_base + ((uint32_t) (engine_p - engine_start) * 4);
-        while (((scratch & 0xFFFF) >= 0x7FF0) && ((scratch & 0xFFFF) < 0x8000)) {
-            *engine_p++ = 0;    // keep the three words under one LUI base
-            scratch += 4;
+        uint32_t save_area = final_base + ((uint32_t) (engine_p - engine_start) * 4);
+        while (((save_area & 0xFFFF) >= 0x7FD8) && ((save_area & 0xFFFF) < 0x8000)) {
+            *engine_p++ = 0;    // keep the save area under one LUI base
+            save_area += 4;
         }
-        *engine_p++ = 0;
-        *engine_p++ = 0;
-        *engine_p++ = 0;
-
-        for (int i = 0; i < igr_ref_count; i++) {
-            igr_ref_t *r = &igr_refs[i];
-            switch (r->kind) {
-                case 0: *r->at = I_LUI(REG_K0, A_BASE(scratch)); break;
-                case 1: *r->at = I_SW(r->reg, A_OFFSET(scratch + r->off), REG_K0); break;
-                default: *r->at = I_LW(r->reg, A_OFFSET(scratch + r->off), REG_K0); break;
-            }
+        static const int saved_regs[10] = { REG_RA, REG_T9, REG_T0, REG_T1, REG_T2, REG_T3, REG_T4, REG_T5, REG_T6, REG_T7 };
+        igr_save[0][0] = I_LUI(REG_K0, A_BASE(save_area));
+        for (int i = 0; i < 10; i++) {
+            igr_save[1 + i][0] = I_SW(saved_regs[i], A_OFFSET(save_area + i * 4), REG_K0);
+            *engine_p++ = 0;
         }
+        uint32_t continue_address = final_base + ((uint32_t) (igr_continue_at - engine_start) * 4);
 
         uint32_t igr_address = final_base + ((uint32_t) (engine_p - engine_start) * 4);
         uint32_t igr_entry_address = igr_address + (uint32_t) (igr_entry - igr_start) * 4;
-        *igr_jump = I_J(igr_entry_address);
+        uint32_t igr_check_address = igr_address + (uint32_t) (igr_check - igr_start) * 4;
+        *igr_jump = I_J(igr_check_address);
+        (void) igr_entry_address;
 
         size_t igr_words = (size_t) (igr_end - igr_start);
         io32_t *igr_p = engine_p;
@@ -505,6 +439,8 @@ bool cheats_install (cic_type_t cic_type, uint32_t *cheat_list, const cheats_igr
         igr_p[igr_reboot_entry - igr_start] = (uint32_t) (&reboot);
         igr_p[igr_reboot_words - igr_start] = reboot_words;
         igr_p[igr_reboot_offset - igr_start] = igr_words * 4;
+        igr_p[igr_save_area - igr_start] = save_area;
+        igr_p[igr_continue - igr_start] = continue_address;
         for (size_t i = 0; i < reboot_words; i++) {
             *engine_p++ = (&reboot_start)[i];
         }

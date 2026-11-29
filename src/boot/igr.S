@@ -63,6 +63,142 @@ igr_reboot_words:
 igr_reboot_offset:
     .global igr_reboot_offset
     .word 0
+igr_save_area:
+    .global igr_save_area
+    .word 0                         # 0x14: where the hook saved ra, t9, t0-t7
+igr_continue:
+    .global igr_continue
+    .word 0                         # 0x18: hook address to return to
+igr_counter:
+    .word 0                         # 0x1C: consecutive checks with the combo held
+
+#define IGR_HOLD_COUNT  40
+
+# Read byte number \idx (register) of PIF RAM into \dst. Uses t5-t7.
+.macro PIF_BYTE dst, idx
+    andi $t5, \idx, 0x3C
+    lui $t6, 0xBFC0
+    addu $t6, $t6, $t5
+    lw $t5, 0x7C0($t6)
+    andi $t6, \idx, 3
+    sll $t6, $t6, 3
+    li $t7, 24
+    subu $t6, $t7, $t6
+    srlv $t5, $t5, $t6
+    andi \dst, $t5, 0xFF
+.endm
+
+# Called (not linked) from the exception hook after it saved ra, t9 and t0-t7.
+# Walks the joybus command list in PIF RAM like the PIF does, finds the "read buttons"
+# command of controller 1 and counts how long L+R+Z+Start are held.
+igr_check:
+    .global igr_check
+    bal igr_check_here
+    nop
+igr_check_here:
+    addiu $t9, $ra, -(igr_check_here - igr_start)
+
+    lui $t0, 0xA480
+    lw $t1, 0x18($t0)               # SI status: skip while a transfer is running
+    andi $t1, $t1, 3
+    bnez $t1, igr_check_out
+    nop
+
+    move $t0, $zero                 # position in PIF RAM
+    move $t2, $zero                 # channel
+igr_scan:
+    sltiu $t1, $t0, 60
+    beqz $t1, igr_check_out
+    nop
+    PIF_BYTE $t3, $t0
+    li $t1, 0xFE                    # end of commands
+    beq $t3, $t1, igr_check_out
+    li $t1, 0xFD
+    beq $t3, $t1, igr_check_out
+    li $t1, 0xFF                    # padding
+    bne $t3, $t1, 1f
+    nop
+    b igr_scan
+    addiu $t0, $t0, 1
+1:
+    bnez $t3, 2f                    # 0x00: skip this channel
+    nop
+    addiu $t2, $t2, 1
+    b igr_scan
+    addiu $t0, $t0, 1
+2:
+    andi $t1, $t3, 0x3F             # bytes sent
+    addiu $t4, $t0, 1
+    PIF_BYTE $t3, $t4               # bytes received (+ error flags)
+    bnez $t2, 4f
+    nop
+    # Controller 1: must be a successful "read buttons" (send 1, receive 4, command 0x01).
+    andi $t5, $t3, 0xC0
+    bnez $t5, igr_check_out
+    andi $t5, $t3, 0x3F
+    li $t6, 4
+    bne $t5, $t6, igr_check_out
+    li $t6, 1
+    bne $t1, $t6, igr_check_out
+    nop
+    addiu $t4, $t0, 2
+    PIF_BYTE $t3, $t4
+    li $t6, 1
+    bne $t3, $t6, igr_check_out
+    nop
+    addiu $t4, $t0, 3
+    PIF_BYTE $t1, $t4               # A B Z Start dU dD dL dR
+    addiu $t4, $t0, 4
+    PIF_BYTE $t2, $t4               # RST - L R cU cD cL cR
+    b igr_eval
+    nop
+4:
+    andi $t3, $t3, 0x3F             # other channel: skip its block
+    addu $t0, $t0, $t1
+    addu $t0, $t0, $t3
+    addiu $t0, $t0, 2
+    b igr_scan
+    addiu $t2, $t2, 1
+
+igr_eval:
+    andi $t3, $t2, 0x40             # never set by a real controller (0xFF-filled request)
+    bnez $t3, igr_check_out
+    andi $t3, $t1, 0x20             # Z
+    beqz $t3, igr_nomatch
+    andi $t3, $t2, 0x30             # L + R
+    li $t4, 0x30
+    bne $t3, $t4, igr_nomatch
+    andi $t3, $t1, 0x10             # Start ...
+    bnez $t3, igr_match
+    andi $t3, $t2, 0x80             # ... or the controller's reset flag (L+R+Start held)
+    beqz $t3, igr_nomatch
+    nop
+igr_match:
+    lw $t3, 0x1C($t9)
+    addiu $t3, $t3, 1
+    sw $t3, 0x1C($t9)
+    li $t4, IGR_HOLD_COUNT
+    bne $t3, $t4, igr_check_out
+    nop
+    b igr_entry
+    nop
+igr_nomatch:
+    sw $zero, 0x1C($t9)
+igr_check_out:
+    lw $k1, 0x18($t9)
+    lw $k0, 0x14($t9)
+    lw $ra, 0x00($k0)
+    lw $t9, 0x04($k0)
+    lw $t0, 0x08($k0)
+    lw $t1, 0x0C($k0)
+    lw $t2, 0x10($k0)
+    lw $t3, 0x14($k0)
+    lw $t4, 0x18($k0)
+    lw $t5, 0x1C($k0)
+    lw $t6, 0x20($k0)
+    lw $t7, 0x24($k0)
+    jr $k1
+    nop
 
 igr_entry:
     .global igr_entry
