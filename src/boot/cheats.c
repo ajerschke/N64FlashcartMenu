@@ -494,6 +494,7 @@ bool cheats_install (cic_type_t cic_type, uint32_t *cheat_list, const cheats_igr
     }
 
     uint32_t j_engine_from_handler = I_J((uint32_t)(final_engine_address));
+    (void) j_engine_from_handler;
 
     // Copy engine to the final location
     *patcher_p++ = I_LUI(REG_T3, A_BASE((uint32_t)(engine_start)));
@@ -524,6 +525,7 @@ bool cheats_install (cic_type_t cic_type, uint32_t *cheat_list, const cheats_igr
     *patcher_p++ = I_BGTZ(REG_T6, -4);
     *patcher_p++ = I_ADDIU(REG_T5, REG_T5, D_CACHE_LINE_SIZE);
 
+#if !(IGR_DIAG && IGR_DIAG_NO_HOOK)
     // Write jump instruction to the exception handler
     *patcher_p++ = I_LUI(REG_K0, A_BASE(EXCEPTION_HANDLER_ADDRESS));
     *patcher_p++ = I_ADDIU(REG_K0, REG_K0, A_OFFSET(EXCEPTION_HANDLER_ADDRESS));
@@ -540,6 +542,7 @@ bool cheats_install (cic_type_t cic_type, uint32_t *cheat_list, const cheats_igr
     *patcher_p++ = I_ORI(REG_K1, REG_ZERO, EXCEPTION_HANDLER_ADDRESS | WATCHLO_W);
     *patcher_p++ = I_MTC0(REG_K1, C0_REG_WATCH_LO);
     *patcher_p++ = I_MTC0(REG_ZERO, C0_REG_WATCH_HI);
+#endif
 
 #if IGR_DIAG
     // SRAM 0x00: 'PATC' = patcher finished, 0x04: jump written to 0x80000180

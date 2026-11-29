@@ -11,4 +11,8 @@
 
 #define IGR_DIAG    (0)
 
+/* Diagnostic build only: boot exactly like with the hook (engine copied, RDRAM reset
+ * skipped, IPL3 patched) but do not arm the watch exception or replace the vector. */
+#define IGR_DIAG_NO_HOOK    (0)
+
 #endif
