@@ -42,6 +42,10 @@
     nop
 .endm
 
+#define IGR_HOLD_COUNT      30          /* ~0.5 s at 60 checks per second */
+#define IGR_CHECK_INTERVAL  781250      /* COUNT ticks between checks: 1/60 s */
+#define IGR_WARMUP_CHECKS   300         /* ~5 s after the game started */
+
 .set noat
 .set noreorder
 .section .text.igr, "ax", %progbits
@@ -71,8 +75,11 @@ igr_continue:
     .word 0                         # 0x18: hook address to return to
 igr_counter:
     .word 0                         # 0x1C: consecutive checks with the combo held
+igr_last_check:
+    .word 0                         # 0x20: COUNT value of the last controller check
+igr_warmup:
+    .word IGR_WARMUP_CHECKS         # 0x24: checks to skip after the game started
 
-#define IGR_HOLD_COUNT  40
 
 # Read byte number \idx (register) of PIF RAM into \dst. Uses t5-t7.
 .macro PIF_BYTE dst, idx
@@ -98,6 +105,23 @@ igr_check:
 igr_check_here:
     addiu $t9, $ra, -(igr_check_here - igr_start)
 
+    # Reading PIF RAM is slow: check at most 60 times per second, however many
+    # exceptions the game causes, and not during the first seconds of the game.
+    mfc0 $t0, $9                    # COUNT
+    lw $t1, 0x20($t9)
+    subu $t2, $t0, $t1
+    li $t3, IGR_CHECK_INTERVAL
+    sltu $t4, $t2, $t3
+    bnez $t4, igr_check_out
+    nop
+    sw $t0, 0x20($t9)
+    lw $t1, 0x24($t9)
+    beqz $t1, 5f
+    nop
+    addiu $t1, $t1, -1
+    b igr_check_out
+    sw $t1, 0x24($t9)
+5:
     lui $t0, 0xA480
     lw $t1, 0x18($t0)               # SI status: skip while a transfer is running
     andi $t1, $t1, 3

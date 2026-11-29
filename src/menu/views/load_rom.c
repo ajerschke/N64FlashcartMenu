@@ -728,6 +728,21 @@ static component_context_menu_t set_patcher_options_menu = {
 #endif
 
 static int get_rom_clear_rdram_current_selection (menu_t *menu);
+static int get_rom_igr_current_selection (menu_t *menu);
+
+static void set_igr_option(menu_t *menu, void *arg) {
+    bool enabled = (bool) arg;
+    rom_config_setting_set_igr_disabled(menu->load.rom_path, &menu->load.rom_info, !enabled);
+    menu->browser.reload = true;
+}
+
+static component_context_menu_t set_igr_options_menu = {
+    .get_default_selection = get_rom_igr_current_selection,
+    .list = {
+    { .text = "Enabled", .action = set_igr_option, .arg = (void *) (true)},
+    { .text = "Disabled", .action = set_igr_option, .arg = (void *) (false)},
+    COMPONENT_CONTEXT_MENU_LIST_END,
+}};
 
 static component_context_menu_t set_clear_rdram_options_menu = {
     .get_default_selection = get_rom_clear_rdram_current_selection,
@@ -750,6 +765,7 @@ static component_context_menu_t options_context_menu = { .list = {
     { .text = "Use Patches", .submenu = &set_patcher_options_menu },
 #endif
     { .text = "Clear RDRAM on boot", .submenu = &set_clear_rdram_options_menu },
+    { .text = "In-game reset", .submenu = &set_igr_options_menu },
     { .text = "Add to favorites", .action = add_favorite },
     COMPONENT_CONTEXT_MENU_LIST_END,
 }};
@@ -811,6 +827,12 @@ static int get_rom_clear_rdram_current_selection (menu_t *menu) {
     return find_menu_item_index_by_arg(
         &set_clear_rdram_options_menu,
         (void *) (menu->load.rom_info.settings.clear_rdram_enabled ? true : false));
+}
+
+static int get_rom_igr_current_selection (menu_t *menu) {
+    return find_menu_item_index_by_arg(
+        &set_igr_options_menu,
+        (void *) (menu->load.rom_info.settings.igr_disabled ? false : true));
 }
 
 static bool rom_requires_missing_expansion_pak (menu_t *menu) {
@@ -1248,7 +1270,8 @@ static void load (menu_t *menu) {
 
     // In-game reset uses the cheat engine's memory, so it needs the Expansion Pak, and the
     // reset routine talks to the SummerCart64.
-    menu->boot_params->igr_enabled = menu->settings.igr_enabled && is_memory_expanded() && (cart_type == CART_SC);
+    menu->boot_params->igr_enabled = menu->settings.igr_enabled && !menu->load.rom_info.settings.igr_disabled &&
+                                     is_memory_expanded() && (cart_type == CART_SC);
 }
 
 /**

@@ -91,6 +91,7 @@ static const translation_t german[] = {
     { "Use Cheats", "Cheats verwenden" },
     { "Use Patches", "Patches verwenden" },
     { "Clear RDRAM on boot", "RDRAM beim Start leeren" },
+    { "In-game reset", "Reset im Spiel" },
     { "Datel Code Editor", "Datel-Code-Editor" },
     { "Set ROM to autoload", "Spiel automatisch laden" },
     { "Automatic", "Automatisch" },

@@ -790,6 +790,7 @@ static void extract_rom_info (match_t *match, rom_header_t *rom_header, rom_info
     rom_info->settings.cheats_enabled = false;
     rom_info->settings.patches_enabled = false;
     rom_info->settings.clear_rdram_enabled = false;
+    rom_info->settings.igr_disabled = false;
 }
 
 /**
@@ -1568,6 +1569,7 @@ static void load_rom_config_from_file (path_t *path, rom_info_t *rom_info) {
         rom_info->settings.cheats_enabled = ini_get_bool(rom_config_ini, "", "cheats_enabled", false);
         rom_info->settings.patches_enabled = ini_get_bool(rom_config_ini, "", "patches_enabled", false);
         rom_info->settings.clear_rdram_enabled = ini_get_bool(rom_config_ini, "", "clear_rdram_enabled", false);
+        rom_info->settings.igr_disabled = ini_get_bool(rom_config_ini, "", "igr_disabled", false);
         
         // overrides
         rom_info->boot_override.cic_type = ini_get_int(rom_config_ini, "custom_boot", "cic_type", ROM_CIC_TYPE_AUTOMATIC);
@@ -1711,6 +1713,11 @@ rom_err_t rom_config_setting_set_cheats (path_t *path, rom_info_t *rom_info, boo
 rom_err_t rom_config_setting_set_clear_rdram (path_t *path, rom_info_t *rom_info, bool enabled) {
     rom_info->settings.clear_rdram_enabled = enabled;
     return save_rom_config_setting_to_file(path, "", "clear_rdram_enabled", enabled, false);
+}
+
+rom_err_t rom_config_setting_set_igr_disabled (path_t *path, rom_info_t *rom_info, bool disabled) {
+    rom_info->settings.igr_disabled = disabled;
+    return save_rom_config_setting_to_file(path, "", "igr_disabled", disabled, false);
 }
 
 #ifdef FEATURE_PATCHER_GUI_ENABLED
