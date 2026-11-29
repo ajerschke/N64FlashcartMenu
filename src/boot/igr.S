@@ -42,9 +42,8 @@
     nop
 .endm
 
-#define IGR_HOLD_COUNT      30          /* ~0.5 s at 60 checks per second */
-#define IGR_CHECK_INTERVAL  781250      /* COUNT ticks between checks: 1/60 s */
-#define IGR_WARMUP_CHECKS   300         /* ~5 s after the game started */
+#define IGR_HOLD_COUNT      30          /* button reads with the combo held (~0.5 s) */
+#define IGR_WARMUP_CHECKS   300         /* SI interrupts to ignore after the game started */
 
 .set noat
 .set noreorder
@@ -75,18 +74,20 @@ igr_continue:
     .word 0                         # 0x18: hook address to return to
 igr_counter:
     .word 0                         # 0x1C: consecutive checks with the combo held
-igr_last_check:
-    .word 0                         # 0x20: COUNT value of the last controller check
+igr_pass:
+    .word 0                         # 0x20: 0 = scanning at SI_DRAM_ADDR, 1 = 64 bytes before
 igr_warmup:
-    .word IGR_WARMUP_CHECKS         # 0x24: checks to skip after the game started
+    .word IGR_WARMUP_CHECKS         # 0x24: SI interrupts to skip after the game started
+igr_buffer:
+    .word 0                         # 0x28: uncached address of the game's PIF buffer
 
 
-# Read byte number \idx (register) of PIF RAM into \dst. Uses t5-t7.
+# Read byte number \idx (register) of the game's PIF buffer into \dst. Uses t5-t7.
 .macro PIF_BYTE dst, idx
     andi $t5, \idx, 0x3C
-    lui $t6, 0xBFC0
+    lw $t6, 0x28($t9)
     addu $t6, $t6, $t5
-    lw $t5, 0x7C0($t6)
+    lw $t5, 0($t6)
     andi $t6, \idx, 3
     sll $t6, $t6, 3
     li $t7, 24
@@ -105,16 +106,16 @@ igr_check:
 igr_check_here:
     addiu $t9, $ra, -(igr_check_here - igr_start)
 
-    # Reading PIF RAM is slow: check at most 60 times per second, however many
-    # exceptions the game causes, and not during the first seconds of the game.
-    mfc0 $t0, $9                    # COUNT
-    lw $t1, 0x20($t9)
-    subu $t2, $t0, $t1
-    li $t3, IGR_CHECK_INTERVAL
-    sltu $t4, $t2, $t3
-    bnez $t4, igr_check_out
+    # Only look at the controllers when a serial transfer just finished (SI interrupt
+    # pending). The PIF itself is never touched: the routine reads the copy of PIF RAM
+    # the game just transferred into its own RDRAM buffer. This catches the "read
+    # buttons" result even in games that send other commands (status, pak) right after
+    # it, and cannot disturb the game's own controller communication.
+    lui $t0, 0xA430
+    lw $t1, 0x08($t0)               # MI_INTR
+    andi $t1, $t1, 0x02             # SI
+    beqz $t1, igr_check_out
     nop
-    sw $t0, 0x20($t9)
     lw $t1, 0x24($t9)
     beqz $t1, 5f
     nop
@@ -127,18 +128,25 @@ igr_check_here:
     andi $t1, $t1, 3
     bnez $t1, igr_check_out
     nop
-
+    lw $t1, 0x00($t0)               # SI_DRAM_ADDR: the game's PIF buffer
+    li $t3, 0x007FFFFC
+    and $t1, $t1, $t3
+    lui $t3, 0xA000
+    or $t1, $t1, $t3
+    sw $t1, 0x28($t9)
+    sw $zero, 0x20($t9)             # first pass: buffer start as written by the game
+igr_scan_start:
     move $t0, $zero                 # position in PIF RAM
     move $t2, $zero                 # channel
 igr_scan:
     sltiu $t1, $t0, 60
-    beqz $t1, igr_check_out
+    beqz $t1, igr_scan_fail
     nop
     PIF_BYTE $t3, $t0
     li $t1, 0xFE                    # end of commands
-    beq $t3, $t1, igr_check_out
+    beq $t3, $t1, igr_scan_fail
     li $t1, 0xFD
-    beq $t3, $t1, igr_check_out
+    beq $t3, $t1, igr_scan_fail
     li $t1, 0xFF                    # padding
     bne $t3, $t1, 1f
     nop
@@ -158,17 +166,17 @@ igr_scan:
     nop
     # Controller 1: must be a successful "read buttons" (send 1, receive 4, command 0x01).
     andi $t5, $t3, 0xC0
-    bnez $t5, igr_check_out
+    bnez $t5, igr_scan_fail
     andi $t5, $t3, 0x3F
     li $t6, 4
-    bne $t5, $t6, igr_check_out
+    bne $t5, $t6, igr_scan_fail
     li $t6, 1
-    bne $t1, $t6, igr_check_out
+    bne $t1, $t6, igr_scan_fail
     nop
     addiu $t4, $t0, 2
     PIF_BYTE $t3, $t4
     li $t6, 1
-    bne $t3, $t6, igr_check_out
+    bne $t3, $t6, igr_scan_fail
     nop
     addiu $t4, $t0, 3
     PIF_BYTE $t1, $t4               # A B Z Start dU dD dL dR
@@ -186,7 +194,7 @@ igr_scan:
 
 igr_eval:
     andi $t3, $t2, 0x40             # never set by a real controller (0xFF-filled request)
-    bnez $t3, igr_check_out
+    bnez $t3, igr_scan_fail
     andi $t3, $t1, 0x20             # Z
     beqz $t3, igr_nomatch
     andi $t3, $t2, 0x30             # L + R
@@ -197,6 +205,20 @@ igr_eval:
     andi $t3, $t2, 0x80             # ... or the controller's reset flag (L+R+Start held)
     beqz $t3, igr_nomatch
     nop
+    b igr_match
+    nop
+
+igr_scan_fail:
+    # Some consoles report the DMA end address: try the 64 bytes before it once.
+    lw $t1, 0x20($t9)
+    bnez $t1, igr_check_out
+    li $t1, 1
+    sw $t1, 0x20($t9)
+    lw $t1, 0x28($t9)
+    addiu $t1, $t1, -64
+    b igr_scan_start
+    sw $t1, 0x28($t9)
+
 igr_match:
     lw $t3, 0x1C($t9)
     addiu $t3, $t3, 1
