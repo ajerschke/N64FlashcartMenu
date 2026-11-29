@@ -28,12 +28,14 @@
 #include "views/views.h"
 #include "ui_components/theme.h"
 #include "i18n.h"
+#include "playtime.h"
 
 #define MENU_DIRECTORY              "/menu"
 #define MENU_SETTINGS_FILE          "config.ini"
 #define MENU_CUSTOM_FONT_FILE       "custom.font64"
 #define MENU_CUSTOM_BGM_FILE        "custom.wav64"
 #define MENU_ROM_LOAD_HISTORY_FILE  "history.ini"
+#define MENU_PLAYTIME_FILE          "playtime.ini"
 
 #define MENU_CACHE_DIRECTORY        "cache"
 #define BACKGROUND_CACHE_FILE       "background.data"
@@ -90,6 +92,10 @@ static void menu_init (boot_params_t *boot_params) {
     bookkeeping_load(&menu->bookkeeping);
     menu->load.load_history_id = -1;
     menu->load.load_favorite_id = -1;
+    path_pop(path);
+
+    path_push(path, MENU_PLAYTIME_FILE);
+    playtime_init(path_get(path), time(NULL));
     path_pop(path);
 
     // Force interlacing off in VI settings for TVs and other devices that struggle with interlaced video input.
@@ -263,6 +269,9 @@ void menu_run (boot_params_t *boot_params) {
             }
 
             if (menu->mode == MENU_MODE_BOOT) {
+                if (menu->load.rom_path && path_has_value(menu->load.rom_path)) {
+                    playtime_session_start(path_get(menu->load.rom_path), time(NULL));
+                }
                 break;
             }
 

@@ -9,6 +9,7 @@
 #include "views.h"
 #include "browser_carousel.h"
 #include "../i18n.h"
+#include "../playtime.h"
 #include <libcart/cart.h>
 #include <string.h>
 #include <time.h>
@@ -1084,7 +1085,16 @@ static void draw_console_details (menu_t *menu) {
     } else {
         snprintf(players, sizeof(players), "1");
     }
-    const char *labels[] = { "Save type", "Region", "Players", "Expansion Pak", "Rumble Pak", "Transfer Pak", "Cheats", "Patches" };
+    char played[48];
+    int play_seconds, play_count;
+    if (playtime_get(path_get(menu->load.rom_path), &play_seconds, &play_count)) {
+        char dur[24];
+        playtime_format(play_seconds, dur, sizeof(dur));
+        snprintf(played, sizeof(played), "%s  (%dx)", dur, play_count);
+    } else {
+        snprintf(played, sizeof(played), "%s", tr("Never"));
+    }
+    const char *labels[] = { "Save type", "Region", "Players", "Expansion Pak", "Rumble Pak", "Transfer Pak", "Cheats", "Played" };
     const char *values[] = {
         format_rom_save_type(rom_info_get_save_type(&menu->load.rom_info), menu->load.rom_info.features.controller_pak),
         format_rom_tv_type(rom_info_get_tv_type(&menu->load.rom_info), menu->load.rom_info.features.region_free),
@@ -1093,7 +1103,7 @@ static void draw_console_details (menu_t *menu) {
         format_rom_pak_feature_info(menu->load.rom_info.features.rumble_pak),
         format_rom_pak_feature_info(menu->load.rom_info.features.transfer_pak),
         format_boolean_type(menu->load.rom_info.settings.cheats_enabled),
-        format_boolean_type(menu->load.rom_info.settings.patches_enabled),
+        played,
     };
     int y = 104;
     for (int i = 0; i < 8; i++) {

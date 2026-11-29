@@ -182,6 +182,11 @@ static const translation_t german[] = {
     { "A: Type   B: Delete   Start: Search", "A: Tippen   B: Löschen   Start: Suchen" },
     { "Space", "Leertaste" },
     { "Delete", "Löschen" },
+    { "Played", "Gespielt" },
+    { "Never", "Noch nie" },
+    
+    { "< 1 min", "< 1 Min." },
+    { "%d min", "%d Min." },
     { "Players", "Spieler" },
     { "Region", "Region" },
     { "Expansion Pak", "Expansion Pak" },
