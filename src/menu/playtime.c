@@ -20,6 +20,7 @@
 #define PLAYTIME_MIN_TIME       (946684800)     // 2000-01-01, RTC not set below this
 
 static char *playtime_path = NULL;
+static bool returned_from_game = false;
 
 // One-entry cache so the details screen can ask every frame without SD access.
 static char cache_key[16] = "";
@@ -48,6 +49,7 @@ void playtime_init (const char *path, time_t now) {
     const char *game = ini_get_string(ini, "session", "game", "");
     int start = ini_get_int(ini, "session", "start", 0);
     if (game[0]) {
+        returned_from_game = true;
         long elapsed = (long) now - (long) start;
         if (start >= PLAYTIME_MIN_TIME && now >= PLAYTIME_MIN_TIME && elapsed > 0 && elapsed <= PLAYTIME_MAX_SESSION) {
             char key[16];
@@ -111,4 +113,8 @@ void playtime_format (int seconds, char *out, int out_len) {
     } else {
         snprintf(out, out_len, "%d:%02d h", minutes / 60, minutes % 60);
     }
+}
+
+bool playtime_returned_from_game (void) {
+    return returned_from_game;
 }

@@ -10,7 +10,7 @@
 #else
 #define SETTINGS_TAB_COUNT 4
 #endif
-#define SETTINGS_MAX_ROWS 10
+#define SETTINGS_MAX_ROWS 12
 #define SETTINGS_ENTRY_NAME_LENGTH 256
 
 static bool show_message_reset_settings = false;
@@ -50,6 +50,11 @@ static void set_language_type (menu_t *menu, void *arg) {
 
 static void set_igr_type (menu_t *menu, void *arg) {
     menu->settings.igr_enabled = (bool)(uintptr_t)(arg);
+    settings_save(&menu->settings);
+}
+
+static void set_startup_animation_type (menu_t *menu, void *arg) {
+    menu->settings.startup_animation = (int)(uintptr_t)(arg);
     settings_save(&menu->settings);
 }
 
@@ -299,6 +304,24 @@ static component_context_menu_t set_igr_type_context_menu = {
     .list = {
         {.text = "On", .action = set_igr_type, .arg = (void *)(uintptr_t)(true) },
         {.text = "Off", .action = set_igr_type, .arg = (void *)(uintptr_t)(false) },
+        COMPONENT_CONTEXT_MENU_LIST_END,
+    }
+};
+
+static int get_startup_animation_current_selection (menu_t *menu) {
+    switch (menu->settings.startup_animation) {
+        case 2: return 1;
+        case 0: return 2;
+        default: return 0;
+    }
+}
+
+static component_context_menu_t set_startup_animation_type_context_menu = {
+    .get_default_selection = get_startup_animation_current_selection,
+    .list = {
+        {.text = "On power-on", .action = set_startup_animation_type, .arg = (void *)(uintptr_t)(1) },
+        {.text = "Always", .action = set_startup_animation_type, .arg = (void *)(uintptr_t)(2) },
+        {.text = "Off", .action = set_startup_animation_type, .arg = (void *)(uintptr_t)(0) },
         COMPONENT_CONTEXT_MENU_LIST_END,
     }
 };
@@ -565,6 +588,8 @@ static const char *get_rom_autoload_value(menu_t *menu) {
 static const settings_row_t general_settings[] = {
     { "Theme", &set_ui_theme_type_context_menu, NULL, NULL, NULL },
     { "Language", &set_language_type_context_menu, NULL, NULL, NULL },
+    { "Startup Animation", &set_startup_animation_type_context_menu, NULL, NULL,
+      "Put your own logo at menu/startup_logo.png on the SD card to spin it instead of the cube." },
     { "Screen Saver", &set_screensaver_type_context_menu, NULL, NULL,
       "Console themes: dims the screen after a while without input (protects plasma and OLED TVs)." },
     { "Recently Played in Row", &set_recent_games_type_context_menu, NULL, NULL, NULL },

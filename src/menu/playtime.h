@@ -17,4 +17,7 @@ bool playtime_get (const char *rom_path, int *seconds, int *plays);
 /** Format a duration as "3 h 12 min" / "12 min" / "< 1 min". */
 void playtime_format (int seconds, char *out, int out_len);
 
+/** True if the menu was started after a game (in-game reset or power cycle in-game). */
+bool playtime_returned_from_game (void);
+
 #endif

@@ -187,6 +187,10 @@ static const translation_t german[] = {
     
     { "< 1 min", "< 1 Min." },
     { "%d min", "%d Min." },
+    { "Startup Animation", "Startanimation" },
+    { "On power-on", "Beim Einschalten" },
+    { "Always", "Immer" },
+    { "Put your own logo at menu/startup_logo.png on the SD card to spin it instead of the cube.", "Eigenes Logo als menu/startup_logo.png auf die SD legen, dann dreht sich dieses statt des Würfels." },
     { "Players", "Spieler" },
     { "Region", "Region" },
     { "Expansion Pak", "Expansion Pak" },
