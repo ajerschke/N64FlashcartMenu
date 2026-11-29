@@ -768,10 +768,11 @@ static bool igr_is_carmageddon (rom_info_t *rom_info) {
 #endif
 
 static bool igr_known_incompatible (rom_info_t *rom_info) {
-    // Carmageddon 64 used to hang at boot on a PAL console because RDRAM was not
-    // re-initialized; fixed by keeping the engine in RSP IMEM during IPL3.
-    (void) rom_info;
-    return false;
+    // The engine lives at the top of the Expansion Pak (like the cheat engine and the
+    // classic GameShark). Games that use the Expansion Pak overwrite it and hang, so the
+    // reset stays off for them and they boot normally with all 8 MB.
+    return rom_info->features.expansion_pak == EXPANSION_PAK_REQUIRED ||
+           rom_info->features.expansion_pak == EXPANSION_PAK_RECOMMENDED;
 }
 
 static int get_rom_igr_current_selection (menu_t *menu);

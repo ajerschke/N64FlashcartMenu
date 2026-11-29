@@ -151,10 +151,9 @@ void boot (boot_params_t *params) {
     cheats_igr_t igr = {
         .enabled = params->igr_enabled,
         .reserve_memory = params->igr_reserve_memory,
-        // When RDRAM is not re-initialized (classic cheat engine method, e.g. CIC 6105 games)
-        // IPL3 does not detect the memory size, so osMemSize must be set here or games like
-        // Donkey Kong 64 do not find the Expansion Pak.
-        .memory_size = (uint32_t) get_memory_size(),
+        // Leave osMemSize as IPL3 set it: storing the real size makes Expansion Pak games
+        // use the top of RDRAM where the engine lives (they are excluded from the reset).
+        .memory_size = 0,
         .tv_type = (params->tv_type & 0x03),
         .version = (params->tv_type == BOOT_TV_TYPE_PAL) ? 6
                  : (params->tv_type == BOOT_TV_TYPE_NTSC) ? 1
