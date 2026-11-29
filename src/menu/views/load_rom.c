@@ -11,10 +11,15 @@
 #include "../i18n.h"
 #include <libcart/cart.h>
 #include <string.h>
+#include <time.h>
 
 static bool show_extra_info_message = false;
 static bool show_advanced_info_message = false;
 static bool show_expansion_pak_warning = false;
+static int pending_restore = 0;         // backup number waiting for confirmation
+static int restore_result = 0;          // 1 = restored, 2 = failed
+static char backup_texts[CART_LOAD_SAVE_BACKUP_COUNT][48];
+static char backup_dates[CART_LOAD_SAVE_BACKUP_COUNT][32];
 static component_boxart_t *boxart;
 static component_boxart_t *pending_boxart;
 static bool boxart_sd_fallback_attempted = false;
@@ -752,6 +757,48 @@ static component_context_menu_t set_clear_rdram_options_menu = {
     COMPONENT_CONTEXT_MENU_LIST_END,
 }};
 
+static void request_restore (menu_t *menu, void *arg) {
+    (void) menu;
+    pending_restore = (int) (uintptr_t) arg;
+}
+
+static component_context_menu_t save_backups_menu = { .list = {
+    { .text = backup_texts[0], .action = request_restore, .arg = (void *) 1 },
+    { .text = backup_texts[1], .action = request_restore, .arg = (void *) 2 },
+    { .text = backup_texts[2], .action = request_restore, .arg = (void *) 3 },
+    { .text = backup_texts[3], .action = request_restore, .arg = (void *) 4 },
+    { .text = backup_texts[4], .action = request_restore, .arg = (void *) 5 },
+    COMPONENT_CONTEXT_MENU_LIST_END,
+}};
+
+static void refresh_save_backups_menu (menu_t *menu) {
+    // Rebuild the list with the backups that exist, newest first, labelled with their date.
+    static const char *no_backups = "No backups yet";
+    cart_load_save_backup_t backups[CART_LOAD_SAVE_BACKUP_COUNT];
+    cart_load_list_save_backups(menu, backups);
+    int row = 0;
+    for (int n = 1; n <= CART_LOAD_SAVE_BACKUP_COUNT; n++) {
+        if (!backups[n - 1].exists) {
+            continue;
+        }
+        struct tm *tm = localtime(&backups[n - 1].modified);
+        strftime(backup_dates[n - 1], sizeof(backup_dates[n - 1]),
+            (i18n_get_language() == LANGUAGE_GERMAN) ? "%d.%m.%Y  %H:%M" : "%Y-%m-%d  %H:%M", tm);
+        snprintf(backup_texts[row], sizeof(backup_texts[row]), "%d:  %s", n, backup_dates[n - 1]);
+        save_backups_menu.list[row].text = backup_texts[row];
+        save_backups_menu.list[row].action = request_restore;
+        save_backups_menu.list[row].arg = (void *) (uintptr_t) n;
+        row++;
+    }
+    if (row == 0) {
+        save_backups_menu.list[0].text = no_backups;
+        save_backups_menu.list[0].action = NULL;
+        save_backups_menu.list[0].arg = NULL;
+        row = 1;
+    }
+    save_backups_menu.list[row].text = NULL;
+}
+
 static component_context_menu_t options_context_menu = { .list = {
     { .text = "Set CIC Type", .submenu = &set_cic_type_context_menu },
     { .text = "Set Save Type", .submenu = &set_save_type_context_menu },
@@ -766,6 +813,7 @@ static component_context_menu_t options_context_menu = { .list = {
 #endif
     { .text = "Clear RDRAM on boot", .submenu = &set_clear_rdram_options_menu },
     { .text = "In-game reset", .submenu = &set_igr_options_menu },
+    { .text = "Save backups", .submenu = &save_backups_menu },
     { .text = "Add to favorites", .action = add_favorite },
     COMPONENT_CONTEXT_MENU_LIST_END,
 }};
@@ -864,6 +912,26 @@ static void compute_advanced_homebrew_info (menu_t *menu) {
 }
 
 static void process (menu_t *menu) {
+    if (restore_result) {
+        if (menu->actions.enter || menu->actions.back) {
+            restore_result = 0;
+            sound_play_effect(SFX_EXIT);
+        }
+        return;
+    }
+
+    if (pending_restore) {
+        if (menu->actions.enter) {
+            restore_result = cart_load_restore_save_backup(menu, pending_restore) ? 1 : 2;
+            pending_restore = 0;
+            sound_play_effect(SFX_ENTER);
+        } else if (menu->actions.back) {
+            pending_restore = 0;
+            sound_play_effect(SFX_EXIT);
+        }
+        return;
+    }
+
     if (ui_components_context_menu_process(menu, &options_context_menu)) {
         return;
     }
@@ -890,6 +958,7 @@ static void process (menu_t *menu) {
         sound_play_effect(SFX_EXIT);
         menu->next_mode = MENU_MODE_BROWSER;
     } else if (menu->actions.options) {
+        refresh_save_backups_menu(menu);
         ui_components_context_menu_show(&options_context_menu);
         sound_play_effect(SFX_SETTING);
     } else if (menu->actions.lz_context) {
@@ -1172,6 +1241,19 @@ static void draw (menu_t *menu, surface_t *d) {
         }
 
         ui_components_context_menu_draw(&options_context_menu);
+
+        if (pending_restore) {
+            ui_components_messagebox_draw(
+                "Restore the save from %s?\n\n"
+                "Your current save is kept as the newest backup.\n\n"
+                "A: Yes        B: No",
+                backup_dates[pending_restore - 1]
+            );
+        } else if (restore_result == 1) {
+            ui_components_messagebox_draw("Save restored.\n\nA: OK");
+        } else if (restore_result == 2) {
+            ui_components_messagebox_draw("Restoring the save failed.\n\nA: OK");
+        }
 #ifdef FEATURE_AUTOLOAD_ROM_ENABLED
     }
 #endif

@@ -5,6 +5,7 @@
  */
 
 #include <string.h>
+#include <sys/stat.h>
 #include <libdragon.h>
 #include "cart_load.h"
 #include "ini_parser.h"
@@ -94,7 +95,7 @@ char *cart_load_convert_error_message (cart_load_err_t err) {
 }
 
 #define SAVE_BACKUP_DIRECTORY_NAME  "backups"
-#define SAVE_BACKUP_COUNT           (5)
+#define SAVE_BACKUP_COUNT           CART_LOAD_SAVE_BACKUP_COUNT
 #define SAVE_BACKUP_MAX_SIZE        (256 * 1024)
 
 static uint8_t *read_whole_file (const char *file, size_t *size) {
@@ -187,6 +188,57 @@ static void backup_save_file (path_t *save_path) {
     }
     write_whole_file(file, current, size);
     free(current);
+}
+
+static path_t *save_path_for_rom (menu_t *menu) {
+    path_t *path = path_clone(menu->load.rom_path);
+    path_ext_replace(path, "sav");
+    if (menu->settings.use_saves_folder) {
+        path_push_subdir(path, SAVE_DIRECTORY_NAME);
+    }
+    return path;
+}
+
+int cart_load_list_save_backups (menu_t *menu, cart_load_save_backup_t backups[CART_LOAD_SAVE_BACKUP_COUNT]) {
+    int count = 0;
+    path_t *save = save_path_for_rom(menu);
+    for (int n = 1; n <= CART_LOAD_SAVE_BACKUP_COUNT; n++) {
+        char file[512];
+        backup_path(save, n, file, sizeof(file));
+        struct stat st;
+        backups[n - 1].exists = (stat(file, &st) == 0) && (st.st_size > 0);
+        backups[n - 1].modified = backups[n - 1].exists ? st.st_mtime : 0;
+        if (backups[n - 1].exists) {
+            count++;
+        }
+    }
+    path_free(save);
+    return count;
+}
+
+bool cart_load_restore_save_backup (menu_t *menu, int n) {
+    if (n < 1 || n > CART_LOAD_SAVE_BACKUP_COUNT) {
+        return false;
+    }
+    path_t *save = save_path_for_rom(menu);
+    char file[512];
+    backup_path(save, n, file, sizeof(file));
+    size_t size = 0;
+    uint8_t *data = read_whole_file(file, &size);
+    if (!data) {
+        path_free(save);
+        return false;
+    }
+    // Keep the current save as the newest backup first, so a restore can be undone.
+    if (file_exists(path_get(save))) {
+        backup_save_file(save);
+    } else if (menu->settings.use_saves_folder) {
+        create_saves_subdirectory(save);
+    }
+    bool ok = write_whole_file(path_get(save), data, size);
+    free(data);
+    path_free(save);
+    return ok;
 }
 
 /**

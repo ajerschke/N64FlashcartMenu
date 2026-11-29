@@ -12,6 +12,18 @@
 #include "menu_state.h"
 #include "rom_info.h"
 
+#include <stdbool.h>
+#include <time.h>
+
+/** @brief Number of save backups kept per game. */
+#define CART_LOAD_SAVE_BACKUP_COUNT (5)
+
+/** @brief One save backup slot ("(backup 1)" is the newest). */
+typedef struct {
+    bool exists;        /**< The backup file exists */
+    time_t modified;    /**< When the backup was written */
+} cart_load_save_backup_t;
+
 #ifndef SAVE_DIRECTORY_NAME
 #define SAVE_DIRECTORY_NAME "saves"
 #endif
@@ -113,5 +125,11 @@ cart_load_err_t cart_load_64dd_ipl_and_disks(menu_t *menu, flashcart_progress_ca
  * @return cart_load_err_t Error code.
  */
 cart_load_err_t cart_load_emulator(menu_t *menu, cart_load_emu_type_t emu_type, flashcart_progress_callback_t progress);
+
+/** @brief List the save backups of the ROM in menu->load. Returns how many exist. */
+int cart_load_list_save_backups(menu_t *menu, cart_load_save_backup_t backups[CART_LOAD_SAVE_BACKUP_COUNT]);
+
+/** @brief Make backup n (1 = newest) the current save; the current save becomes a backup. */
+bool cart_load_restore_save_backup(menu_t *menu, int n);
 
 #endif /* CART_LOAD_H__ */
