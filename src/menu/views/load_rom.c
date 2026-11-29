@@ -125,6 +125,20 @@ static void scan_metadata_images(menu_t *menu) {
             path_pop(path);
         }
         metadata_image_count = metadata_image_type_count;
+        // Screenshots listed in metadata.ini that live next to the boxart.
+        for (uint16_t i = 0; i < menu->load.rom_info.meta.screenshot_count
+                && metadata_image_count < METADATA_IMAGE_CACHE_MAX; i++) {
+            char *name = menu->load.rom_info.meta.screenshots[i];
+            if (!name || !name[0]) {
+                continue;
+            }
+            path_push(path, name);
+            metadata_image_names[metadata_image_count] = name;
+            metadata_image_embedded[metadata_image_count] = false;
+            metadata_image_available[metadata_image_count] = file_exists(path_get(path));
+            path_pop(path);
+            metadata_image_count++;
+        }
     } else {
         // No directory exists, mark all images as unavailable
         metadata_image_count = metadata_image_type_count;
@@ -598,6 +612,14 @@ static void iterate_metadata_image(menu_t *menu, int direction) {
                 if (new_boxart == NULL) {
                     ui_components_background_reload();
                 }
+            } else if (new_metadata_image_index >= metadata_image_type_count) {
+                // Screenshot file from the metadata directory: decode it larger than boxart.
+                path_t *shot = rom_info_resolve_metadata_directory(
+                    menu->storage_prefix, METADATA_BASE_DIRECTORY, menu->load.rom_info.game_code, menu->load.rom_info.title, NULL);
+                path_push(shot, (char *) metadata_image_names[new_metadata_image_index]);
+                bool big = is_memory_expanded();
+                new_boxart = ui_components_boxart_init_path(path_get(shot), big ? 320 : BOXART_WIDTH_MAX, big ? 240 : BOXART_HEIGHT_MAX);
+                path_free(shot);
             } else {
                 new_boxart = ui_components_boxart_init(
                     menu->storage_prefix,
@@ -1005,9 +1027,49 @@ static void draw_console_details (menu_t *menu) {
     rdpq_text_print(&(rdpq_textparms_t) { .style_id = STL_GRAY, .width = 300, .height = 20, .wrap = WRAP_NONE },
         FNT_DEFAULT, 40, 30, header);
 
-    // Large cover on the left.
+    // Large picture on the left: the front cover fills the frame, other pictures
+    // (back, spines, cartridge, screenshots) are shown whole.
     surface_t *img = (boxart && !boxart->loading) ? boxart->image : NULL;
-    browser_carousel_cover_draw(name, ENTRY_TYPE_ROM, img, 40, 62, 264, 198, 16);
+    const char *img_name = (metadata_images_scanned && current_metadata_image_index < metadata_image_count)
+        ? metadata_image_names[current_metadata_image_index] : NULL;
+    bool is_front = (current_metadata_image_index == 0) || (img_name && strstr(img_name, "boxart_front"));
+    if (is_front || !img) {
+        browser_carousel_cover_draw(name, ENTRY_TYPE_ROM, img, 40, 62, 264, 198, 16);
+    } else {
+        ui_components_rounded_box_draw(40, 62, 304, 260, 16, RGBA32(0x00, 0x00, 0x00, 0x60));
+        float sx = 248.0f / img->width, sy = 182.0f / img->height;
+        float sc = (sx < sy) ? sx : sy;
+        int w = (int) (img->width * sc), h = (int) (img->height * sc);
+        rdpq_mode_push();
+            rdpq_set_mode_standard();
+            rdpq_mode_filter(FILTER_BILINEAR);
+            rdpq_tex_blit(img, 172 - w / 2, 161 - h / 2, &(rdpq_blitparms_t) { .scale_x = sc, .scale_y = sc, .filtering = true });
+        rdpq_mode_pop();
+    }
+
+    // Which picture is shown, e.g. "Screenshot 2/5".
+    if (metadata_images_scanned) {
+        int total = 0, pos = 0;
+        for (int i = 0; i < metadata_image_count; i++) {
+            if (metadata_image_available[i]) {
+                total++;
+                if (i <= current_metadata_image_index) pos = total;
+            }
+        }
+        if (total > 1) {
+            const char *kind = "Cover";
+            if (img_name) {
+                if (strstr(img_name, "boxart_back")) kind = "Box back";
+                else if (strstr(img_name, "boxart_") && !strstr(img_name, "boxart_front")) kind = "Spine";
+                else if (strstr(img_name, "gamepak") || strstr(img_name, "cart")) kind = "Cartridge";
+                else if (!strstr(img_name, "boxart")) kind = "Screenshot";
+            }
+            char label[48];
+            snprintf(label, sizeof(label), "%s  %d/%d   ◀ ▶", tr(kind), pos, total);
+            rdpq_text_printn(&(rdpq_textparms_t) { .style_id = STL_GRAY, .width = 264, .height = 20, .align = ALIGN_CENTER, .wrap = WRAP_NONE },
+                FNT_DEFAULT, 40, 264, label, strlen(label));
+        }
+    }
 
     // Title and details on the right.
     int rx = 326;
@@ -1015,18 +1077,26 @@ static void draw_console_details (menu_t *menu) {
     rdpq_text_printn(&(rdpq_textparms_t) { .style_id = STL_BLUE, .width = rw, .height = 40, .wrap = WRAP_WORD },
         FNT_DEFAULT, rx, 64, name, strlen(name));
 
-    const char *labels[] = { "Save type", "Region", "Expansion Pak", "Rumble Pak", "Transfer Pak", "Cheats", "Patches" };
+    char players[16];
+    int np = menu->load.rom_info.meta.num_players;
+    if (np > 1) {
+        snprintf(players, sizeof(players), "1-%d", np);
+    } else {
+        snprintf(players, sizeof(players), "1");
+    }
+    const char *labels[] = { "Save type", "Region", "Players", "Expansion Pak", "Rumble Pak", "Transfer Pak", "Cheats", "Patches" };
     const char *values[] = {
         format_rom_save_type(rom_info_get_save_type(&menu->load.rom_info), menu->load.rom_info.features.controller_pak),
         format_rom_tv_type(rom_info_get_tv_type(&menu->load.rom_info), menu->load.rom_info.features.region_free),
+        players,
         format_rom_expansion_pak_info(menu->load.rom_info.features.expansion_pak),
         format_rom_pak_feature_info(menu->load.rom_info.features.rumble_pak),
         format_rom_pak_feature_info(menu->load.rom_info.features.transfer_pak),
         format_boolean_type(menu->load.rom_info.settings.cheats_enabled),
         format_boolean_type(menu->load.rom_info.settings.patches_enabled),
     };
-    int y = 112;
-    for (int i = 0; i < 7; i++) {
+    int y = 104;
+    for (int i = 0; i < 8; i++) {
         rdpq_text_print(&(rdpq_textparms_t) { .style_id = STL_GRAY, .width = 130, .height = 22, .wrap = WRAP_NONE },
             FNT_DEFAULT, rx, y, tr(labels[i]));
         rdpq_text_print(&(rdpq_textparms_t) { .style_id = STL_DEFAULT, .width = rw - 130, .height = 22, .wrap = WRAP_ELLIPSES },
@@ -1037,8 +1107,8 @@ static void draw_console_details (menu_t *menu) {
     // Description under the cover.
     const char *description = format_rom_description(menu);
     if (description && description[0] && strcmp(description, "No description available.") != 0) {
-        rdpq_text_printn(&(rdpq_textparms_t) { .style_id = STL_GRAY, .width = DISPLAY_WIDTH - 80, .height = 54, .wrap = WRAP_WORD },
-            FNT_DEFAULT, 40, 276, description, strlen(description));
+        rdpq_text_printn(&(rdpq_textparms_t) { .style_id = STL_GRAY, .width = DISPLAY_WIDTH - 80, .height = 44, .wrap = WRAP_WORD },
+            FNT_DEFAULT, 40, 288, description, strlen(description));
     }
 
     // Start button.

@@ -93,6 +93,11 @@ static const translation_t german[] = {
     { "Clear RDRAM on boot", "RDRAM beim Start leeren" },
     { "In-game reset", "Reset im Spiel" },
     { "Save backups", "Spielstand-Backups" },
+    { "Cover", "Cover" },
+    { "Box back", "Rückseite" },
+    { "Spine", "Seite" },
+    { "Cartridge", "Modul" },
+    { "Screenshot", "Screenshot" },
     { "No backups yet", "Noch keine Backups" },
     { "Restore the save from %s?\n\nYour current save is kept as the newest backup.\n\nA: Yes        B: No",
       "Spielstand vom %s wiederherstellen?\n\nDein aktueller Spielstand bleibt als neuestes Backup erhalten.\n\nA: Ja        B: Nein" },
@@ -162,6 +167,7 @@ static const translation_t german[] = {
 
     /* Game details */
     { "Save type", "Speichertyp" },
+    { "Players", "Spieler" },
     { "Region", "Region" },
     { "Expansion Pak", "Expansion Pak" },
     { "Rumble Pak", "Rumble Pak" },

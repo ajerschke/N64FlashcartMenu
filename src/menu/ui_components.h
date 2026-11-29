@@ -358,6 +358,9 @@ component_boxart_t *ui_components_boxart_init_mem_into(const char *filename, voi
  * 
  * @param b Pointer to the box art component.
  */
+/** @brief Start decoding an image file (PNG) as a boxart component. */
+component_boxart_t *ui_components_boxart_init_path(const char *path, int max_width, int max_height);
+
 void ui_components_boxart_free(component_boxart_t *b);
 
 /**

@@ -191,6 +191,20 @@ component_boxart_t *ui_components_boxart_init(const char *storage_prefix, const 
     return NULL;
 }
 
+component_boxart_t *ui_components_boxart_init_path(const char *path, int max_width, int max_height) {
+    component_boxart_t *b = calloc(1, sizeof(component_boxart_t));
+    if (!b) {
+        return NULL;
+    }
+    b->loading = true;
+    if (file_exists((char *) path) &&
+        png_decoder_start((char *) path, max_width, max_height, png_decoder_callback, b) == PNG_OK) {
+        return b;
+    }
+    free(b);
+    return NULL;
+}
+
 /**
  * @brief Free the boxart component and its resources.
  *
